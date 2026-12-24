@@ -397,7 +397,7 @@
       </div>
       <div class="settings-body">
         <label class="toggle-row" for="cfg-crt-curved">
-          <input type="checkbox" id="cfg-crt-curved" checked />
+          <input type="checkbox" id="cfg-crt-curved" />
           <span>CURVED MONITOR (WEBGL BARREL WARP)</span>
         </label>
 
@@ -472,13 +472,18 @@
     (function () {
       'use strict';
 
-      const CAL_STORAGE_KEY = 'retro_terminal_cal_v9';
-      const LOCATION_STORAGE_KEY = 'retro_terminal_location_v1';
-      const C64_GAMES_STORAGE_KEY = 'retro_terminal_c64_games_v2';
+      const TERMINAL_STORAGE_KEY = 'retro_terminal';
+      const LEGACY_STORAGE_KEYS = [
+        'retro_terminal_cal_v9',
+        'retro_terminal_location_v1',
+        'retro_terminal_c64_games_v1',
+        'retro_terminal_c64_games_v2'
+      ];
       const C64_GAME_DURATION_MS = 15000;
       const C64_DEFAULT_LOAD_MS = 2600;
       const C64_VIDEO_SAFETY_MAX_MS = 180000;
       const C64_GAMES_DIR = './c64/games/';
+      const C64_NO_GAME_PNG = `${C64_GAMES_DIR}c64_no_game.png`;
       const C64_INK_COLOR = '#7689e4';
       const ENABLE_AIRSPACE_BOGEY_BLIP = true;
       const BLIP_STYLES = ['DOUBLE_PULSE', 'AMBER_DECAY', 'RING_PINCH', 'CROSS_COLLAPSE'];
@@ -505,7 +510,7 @@
         },
         terminalFont: 'VT_TERM',
         crtScanlines: true,
-        crtCurved: true,
+        crtCurved: false,
         monitorPowerLed: { x: 1014, y: 965, r: 5, color: '77, 255, 94' },
         gpsLed: { x: 1366, y: 537, r: 9, color: '77, 255, 94' },
         leds: [
@@ -537,66 +542,149 @@
         status: 'OFF'
       };
 
-      function loadCalibration() {
+      const DEFAULT_GAME_CONFIGS = [
+        { name: 'Gunship', type: 'mp4', url: '' },
+        { name: 'MULE', type: 'png', url: '' },
+        { name: 'Summer Games', type: 'png', url: '' },
+        { name: 'Elite', type: 'png', url: '' },
+        { name: 'Ultima IV', type: 'png', url: '' },
+        { name: 'Pirates', type: 'png', url: '' },
+        { name: 'Spy vs Spy', type: 'png', url: '' },
+        { name: 'Impossible Mission', type: 'png', url: '' },
+        { name: 'Jumpman', type: 'png', url: '' },
+        { name: 'Boulder Dash', type: 'png', url: '' },
+        { name: 'Zork', type: 'png', url: '' },
+        { name: 'Choplifter', type: 'png', url: '' },
+        { name: 'Karateka', type: 'png', url: '' }
+      ];
+
+      function normalizeCalibration(rawCal) {
+        const p = rawCal && typeof rawCal === 'object' ? rawCal : {};
+        return {
+          ...structuredClone(DEFAULT_CALIBRATION),
+          ...p,
+          terminalFont: p.terminalFont === 'COURIER' ? 'COURIER' : 'VT_TERM',
+          crtScanlines: typeof p.crtScanlines === 'boolean' ? p.crtScanlines : true,
+          crtCurved: typeof p.crtCurved === 'boolean' ? p.crtCurved : false,
+          crtQuad: { ...DEFAULT_CALIBRATION.crtQuad, ...(p.crtQuad || {}) },
+          crtArcs: { ...DEFAULT_CALIBRATION.crtArcs, ...(p.crtArcs || {}) },
+          textSafe: { ...DEFAULT_CALIBRATION.textSafe, ...(p.textSafe || {}) },
+          c64Text: { ...DEFAULT_CALIBRATION.c64Text, ...(p.c64Text || {}) },
+          monitorPowerLed: { ...DEFAULT_CALIBRATION.monitorPowerLed, ...(p.monitorPowerLed || {}) },
+          gpsLed: { ...DEFAULT_CALIBRATION.gpsLed, ...(p.gpsLed || {}) },
+          leds: Array.isArray(p.leds) && p.leds.length ? p.leds : structuredClone(DEFAULT_CALIBRATION.leds),
+          scope: { ...DEFAULT_CALIBRATION.scope, ...(p.scope || {}) },
+          clock: { ...DEFAULT_CALIBRATION.clock, ...(p.clock || {}) },
+          vuLeft: { ...DEFAULT_CALIBRATION.vuLeft, ...(p.vuLeft || {}) },
+          vuRight: { ...DEFAULT_CALIBRATION.vuRight, ...(p.vuRight || {}) },
+          hardwareControls: {
+            fontSwitch: { ...DEFAULT_CALIBRATION.hardwareControls.fontSwitch, ...((p.hardwareControls && p.hardwareControls.fontSwitch) || {}) },
+            scanSwitch: { ...DEFAULT_CALIBRATION.hardwareControls.scanSwitch, ...((p.hardwareControls && p.hardwareControls.scanSwitch) || {}) },
+            keyhole: { ...DEFAULT_CALIBRATION.hardwareControls.keyhole, ...((p.hardwareControls && p.hardwareControls.keyhole) || {}) }
+          }
+        };
+      }
+
+      function normalizeLocationConfig(rawLoc) {
+        const parsed = rawLoc && typeof rawLoc === 'object' ? rawLoc : {};
+        return {
+          ...structuredClone(DEFAULT_LOCATION_CONFIG),
+          ...parsed,
+          gpsEnabled: typeof parsed.gpsEnabled === 'boolean' ? parsed.gpsEnabled : true,
+          zip: String(parsed.zip || '').trim(),
+          status: parsed.status || 'OFF'
+        };
+      }
+
+      function normalizeGameConfigs(rawGames) {
+        if (Array.isArray(rawGames) && rawGames.length) {
+          return rawGames.map((i) => ({
+            name: String(i.name || '').trim() || 'GAME',
+            type: i.type === 'mp4' ? 'mp4' : 'png',
+            url: String(i.url || '').trim()
+          }));
+        }
+        return structuredClone(DEFAULT_GAME_CONFIGS);
+      }
+
+      function cleanupLegacyStorageKeys() {
+        LEGACY_STORAGE_KEYS.forEach((key) => {
+          try { localStorage.removeItem(key); } catch (_) {}
+        });
+      }
+
+      function migrateAndLoadTerminalState() {
+        let parsed = null;
+        let migratedFromLegacy = false;
         try {
-          const raw = localStorage.getItem(CAL_STORAGE_KEY);
-          if (!raw) return structuredClone(DEFAULT_CALIBRATION);
-          const p = JSON.parse(raw);
-          return {
-            ...structuredClone(DEFAULT_CALIBRATION),
-            ...p,
-            terminalFont: p.terminalFont === 'COURIER' ? 'COURIER' : 'VT_TERM',
-            crtScanlines: typeof p.crtScanlines === 'boolean' ? p.crtScanlines : true,
-            crtCurved: typeof p.crtCurved === 'boolean' ? p.crtCurved : true,
-            crtQuad: { ...DEFAULT_CALIBRATION.crtQuad, ...(p.crtQuad || {}) },
-            crtArcs: { ...DEFAULT_CALIBRATION.crtArcs, ...(p.crtArcs || {}) },
-            textSafe: { ...DEFAULT_CALIBRATION.textSafe, ...(p.textSafe || {}) },
-            c64Text: { ...DEFAULT_CALIBRATION.c64Text, ...(p.c64Text || {}) },
-            monitorPowerLed: { ...DEFAULT_CALIBRATION.monitorPowerLed, ...(p.monitorPowerLed || {}) },
-            gpsLed: { ...DEFAULT_CALIBRATION.gpsLed, ...(p.gpsLed || {}) },
-            leds: Array.isArray(p.leds) && p.leds.length ? p.leds : structuredClone(DEFAULT_CALIBRATION.leds),
-            scope: { ...DEFAULT_CALIBRATION.scope, ...(p.scope || {}) },
-            clock: { ...DEFAULT_CALIBRATION.clock, ...(p.clock || {}) },
-            vuLeft: { ...DEFAULT_CALIBRATION.vuLeft, ...(p.vuLeft || {}) },
-            vuRight: { ...DEFAULT_CALIBRATION.vuRight, ...(p.vuRight || {}) },
-            hardwareControls: {
-              fontSwitch: { ...DEFAULT_CALIBRATION.hardwareControls.fontSwitch, ...((p.hardwareControls && p.hardwareControls.fontSwitch) || {}) },
-              scanSwitch: { ...DEFAULT_CALIBRATION.hardwareControls.scanSwitch, ...((p.hardwareControls && p.hardwareControls.scanSwitch) || {}) },
-              keyhole: { ...DEFAULT_CALIBRATION.hardwareControls.keyhole, ...((p.hardwareControls && p.hardwareControls.keyhole) || {}) }
+          const raw = localStorage.getItem(TERMINAL_STORAGE_KEY);
+          if (raw) parsed = JSON.parse(raw);
+        } catch (_) {}
+
+        if (!parsed) {
+          try {
+            const legacyCalRaw = localStorage.getItem('retro_terminal_cal_v9');
+            const legacyLocRaw = localStorage.getItem('retro_terminal_location_v1');
+            const legacyGamesRaw =
+              localStorage.getItem('retro_terminal_c64_games_v2') ||
+              localStorage.getItem('retro_terminal_c64_games_v1');
+
+            if (legacyCalRaw || legacyLocRaw || legacyGamesRaw) {
+              parsed = {
+                version: 1,
+                calibration: legacyCalRaw ? JSON.parse(legacyCalRaw) : null,
+                location: legacyLocRaw ? JSON.parse(legacyLocRaw) : null,
+                c64Games: legacyGamesRaw ? JSON.parse(legacyGamesRaw) : null
+              };
+              migratedFromLegacy = true;
             }
-          };
-        } catch (_) {
-          return structuredClone(DEFAULT_CALIBRATION);
+          } catch (_) {}
         }
+
+        cleanupLegacyStorageKeys();
+
+        const state = {
+          cal: normalizeCalibration(parsed && parsed.calibration),
+          location: normalizeLocationConfig(parsed && parsed.location),
+          games: normalizeGameConfigs(parsed && parsed.c64Games)
+        };
+
+        if (migratedFromLegacy) {
+          try {
+            localStorage.setItem(TERMINAL_STORAGE_KEY, JSON.stringify({
+              version: 1,
+              calibration: state.cal,
+              location: state.location,
+              c64Games: state.games
+            }));
+          } catch (_) {}
+        }
+
+        return state;
       }
 
-      function loadLocationConfig() {
+      const initialState = migrateAndLoadTerminalState();
+      let cal = initialState.cal;
+      let locationConfig = initialState.location;
+      let gameConfigs = initialState.games;
+
+      function buildTerminalConfigPayload() {
+        return {
+          version: 1,
+          calibration: structuredClone(cal),
+          location: structuredClone(locationConfig),
+          c64Games: structuredClone(gameConfigs)
+        };
+      }
+
+      function saveTerminalState() {
         try {
-          const raw = localStorage.getItem(LOCATION_STORAGE_KEY);
-          if (!raw) return structuredClone(DEFAULT_LOCATION_CONFIG);
-          const parsed = JSON.parse(raw);
-          return {
-            ...structuredClone(DEFAULT_LOCATION_CONFIG),
-            ...parsed,
-            gpsEnabled: typeof parsed.gpsEnabled === 'boolean' ? parsed.gpsEnabled : true,
-            zip: String(parsed.zip || '').trim(),
-            status: parsed.status || 'OFF'
-          };
-        } catch (_) {
-          return structuredClone(DEFAULT_LOCATION_CONFIG);
-        }
+          localStorage.setItem(TERMINAL_STORAGE_KEY, JSON.stringify(buildTerminalConfigPayload()));
+        } catch (_) {}
       }
 
-      let cal = loadCalibration();
-      let locationConfig = loadLocationConfig();
-
-      function saveCalibration() {
-        try { localStorage.setItem(CAL_STORAGE_KEY, JSON.stringify(cal)); } catch (_) {}
-      }
-
-      function saveLocationConfig() {
-        try { localStorage.setItem(LOCATION_STORAGE_KEY, JSON.stringify(locationConfig)); } catch (_) {}
-      }
+      function saveCalibration() { saveTerminalState(); }
+      function saveLocationConfig() { saveTerminalState(); }
 
       const stageEl = document.getElementById('stage');
       const bgImgEl = document.getElementById('bg-img');
@@ -629,7 +717,7 @@
         crtWebGlCanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); contextLost = true; }, false);
         crtWebGlCanvas.addEventListener('webglcontextrestored', () => {
           contextLost = false;
-          if (cal.crtCurved !== false) { crtWebGlCanvas.style.display = ''; crtCanvas.classList.remove('fallback-visible'); }
+          if (cal.crtCurved === true) { crtWebGlCanvas.style.display = ''; crtCanvas.classList.remove('fallback-visible'); }
         }, false);
 
         const vsSource = `
@@ -699,7 +787,7 @@
 
         return {
           render(sourceCanvas, bounds) {
-            if (cal.crtCurved === false) { crtWebGlCanvas.style.display = 'none'; crtCanvas.classList.add('fallback-visible'); return false; }
+            if (cal.crtCurved !== true) { crtWebGlCanvas.style.display = 'none'; crtCanvas.classList.add('fallback-visible'); return false; }
             if (contextLost) return false;
             gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
             gl.useProgram(program);
@@ -1087,95 +1175,134 @@
         lastLoadLoopIdx = idx; return pool[idx];
       }
 
-      const DEFAULT_GAME_CONFIGS = [
-        { name: 'Gunship', type: 'mp4', url: '' },
-        { name: 'MULE', type: 'png', url: '' },
-        { name: 'Summer Games', type: 'png', url: '' },
-        { name: 'Elite', type: 'png', url: '' },
-        { name: 'Ultima IV', type: 'png', url: '' },
-        { name: 'Pirates', type: 'png', url: '' },
-        { name: 'Spy vs Spy', type: 'png', url: '' },
-        { name: 'Impossible Mission', type: 'png', url: '' },
-        { name: 'Jumpman', type: 'png', url: '' },
-        { name: 'Boulder Dash', type: 'png', url: '' },
-        { name: 'Zork', type: 'png', url: '' },
-        { name: 'Choplifter', type: 'png', url: '' },
-        { name: 'Karateka', type: 'png', url: '' }
-      ];
-
       function gameNameToUnderscore(name) { return String(name || '').trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_.-]/g, '_'); }
       function buildFilenameFromGameConfig(entry) { return `${gameNameToUnderscore(entry.name || 'GAME') || 'GAME'}.${entry.type === 'mp4' ? 'mp4' : 'png'}`; }
 
-      function loadSavedGameConfigs() {
-        try {
-          const raw = localStorage.getItem(C64_GAMES_STORAGE_KEY) || localStorage.getItem('retro_terminal_c64_games_v1');
-          if (!raw) return structuredClone(DEFAULT_GAME_CONFIGS);
-          const p = JSON.parse(raw);
-          if (Array.isArray(p) && p.length) {
-            return p.map((i) => ({
-              name: String(i.name || '').trim() || 'GAME',
-              type: i.type === 'mp4' ? 'mp4' : 'png',
-              url: String(i.url || '').trim()
-            }));
-          }
-        } catch (_) {}
-        return structuredClone(DEFAULT_GAME_CONFIGS);
-      }
-
-      let gameConfigs = loadSavedGameConfigs();
       const sessionBlobUrls = new Map();
       const c64ImageCache = {};
       let c64ActiveVideoEl = null;
 
-      function resolveGameMediaSource(cfg, filename) {
-        const lowerFile = String(filename || '').toLowerCase();
-        const lowerName = String(cfg.name || '').trim().toLowerCase();
-        if (sessionBlobUrls.has(lowerFile)) return sessionBlobUrls.get(lowerFile);
-        if (sessionBlobUrls.has(lowerName)) return sessionBlobUrls.get(lowerName);
-        const customUrl = String(cfg.url || '').trim();
-        if (customUrl) return customUrl;
-        return `${C64_GAMES_DIR}${filename}`;
+      function buildPngFallbackChain(cleanName, customUrl, sessionSrc) {
+        const baseUnderscore = gameNameToUnderscore(cleanName || 'GAME') || 'GAME';
+        const repoPng = `${C64_GAMES_DIR}${baseUnderscore}.png`;
+        const candidates = [];
+        if (sessionSrc) candidates.push(sessionSrc);
+        if (customUrl) candidates.push(customUrl);
+        if (!candidates.includes(repoPng)) candidates.push(repoPng);
+        if (!candidates.includes(C64_NO_GAME_PNG)) candidates.push(C64_NO_GAME_PNG);
+        return candidates;
       }
 
-      function ensurePngLoaded(fullPath) {
+      function ensurePngLoaded(fullPath, fallbackCandidates = []) {
         if (!fullPath) return null;
         if (!c64ImageCache[fullPath]) {
-          const e = { img: new Image(), loaded: false };
-          e.img.onload = () => { e.loaded = true; };
-          e.img.onerror = () => { e.loaded = false; };
-          e.img.src = fullPath;
-          c64ImageCache[fullPath] = e;
+          const queue = fallbackCandidates.filter((u) => u && u !== fullPath);
+          if (!queue.includes(C64_NO_GAME_PNG) && fullPath !== C64_NO_GAME_PNG) {
+            queue.push(C64_NO_GAME_PNG);
+          }
+          const entry = {
+            img: new Image(),
+            loaded: false,
+            queue,
+            currentSrc: fullPath
+          };
+          entry.img.onload = () => { entry.loaded = true; };
+          entry.img.onerror = () => {
+            const next = entry.queue.shift();
+            if (next) {
+              entry.currentSrc = next;
+              entry.loaded = false;
+              entry.img.src = next;
+            } else {
+              entry.loaded = false;
+            }
+          };
+          entry.img.src = fullPath;
+          c64ImageCache[fullPath] = entry;
         }
         return c64ImageCache[fullPath];
       }
+
+      ensurePngLoaded(C64_NO_GAME_PNG);
 
       function createRuntimeGameFromConfig(cfg) {
         const cleanName = String(cfg.name || 'GAME').trim() || 'GAME';
         const type = cfg.type === 'mp4' ? 'mp4' : 'png';
         const filename = buildFilenameFromGameConfig({ name: cleanName, type });
-        const src = resolveGameMediaSource(cfg, filename);
-        if (type === 'png') ensurePngLoaded(src);
+        const baseUnderscore = gameNameToUnderscore(cleanName) || 'GAME';
+        const repoPng = `${C64_GAMES_DIR}${baseUnderscore}.png`;
+
+        const lowerFile = filename.toLowerCase();
+        const lowerName = cleanName.toLowerCase();
+        const sessionSrc = sessionBlobUrls.get(lowerFile) || sessionBlobUrls.get(lowerName) || '';
+        const customUrl = String(cfg.url || '').trim();
+        const pngChain = buildPngFallbackChain(cleanName, customUrl, sessionSrc);
+
+        if (type === 'png') {
+          const startSrc = pngChain[0] || repoPng;
+          ensurePngLoaded(startSrc, pngChain.slice(1));
+          return {
+            id: filename,
+            filename,
+            loadName: cleanName.toUpperCase(),
+            kind: 'png',
+            imgFile: startSrc,
+            videoFile: null,
+            pngFallbackChain: pngChain,
+            videoFailed: false
+          };
+        }
+
+        const videoSrc = sessionSrc || customUrl || `${C64_GAMES_DIR}${filename}`;
         return {
           id: filename,
           filename,
           loadName: cleanName.toUpperCase(),
-          kind: type,
-          imgFile: type === 'png' ? src : null,
-          videoFile: type === 'mp4' ? src : null
+          kind: 'mp4',
+          imgFile: repoPng,
+          videoFile: videoSrc,
+          pngFallbackChain: pngChain,
+          videoFailed: false
         };
       }
 
       function startC64Video(srcUrl, shouldLoop) {
         if (!srcUrl) return null;
         if (!c64ActiveVideoEl) {
-          const v = document.createElement('video'); v.preload = 'auto'; v.playsInline = true; v.style.display = 'none';
-          document.body.appendChild(v); c64ActiveVideoEl = v;
+          const v = document.createElement('video');
+          v.preload = 'auto';
+          v.playsInline = true;
+          v.setAttribute('playsinline', '');
+          v.muted = true; // Required for reliable autoplay in Silk/Chromium
+          v.style.display = 'none';
+          document.body.appendChild(v);
+          c64ActiveVideoEl = v;
         }
-        c64ActiveVideoEl.loop = !!shouldLoop; c64ActiveVideoEl.muted = !sfxEnabled; c64ActiveVideoEl.src = srcUrl;
-        try { c64ActiveVideoEl.load(); c64ActiveVideoEl.currentTime = 0; const p = c64ActiveVideoEl.play(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+        c64ActiveVideoEl.onerror = () => {
+          if (sim.mode === 'C64_BASIC' && sim.c64State && sim.c64State.game && sim.c64State.game.kind === 'mp4') {
+            sim.c64State.game.videoFailed = true;
+          }
+        };
+        c64ActiveVideoEl.loop = !!shouldLoop;
+        c64ActiveVideoEl.muted = !sfxEnabled;
+        c64ActiveVideoEl.src = srcUrl;
+        try {
+          c64ActiveVideoEl.load();
+          c64ActiveVideoEl.currentTime = 0;
+          const p = c64ActiveVideoEl.play();
+          if (p && p.catch) p.catch(() => {});
+        } catch (_) {}
         return c64ActiveVideoEl;
       }
-      function stopC64Video() { if (!c64ActiveVideoEl) return; try { c64ActiveVideoEl.pause(); c64ActiveVideoEl.currentTime = 0; } catch (_) {} }
+
+      function stopC64Video() {
+        if (!c64ActiveVideoEl) return;
+        try {
+          c64ActiveVideoEl.pause();
+          c64ActiveVideoEl.removeAttribute('src');
+          c64ActiveVideoEl.load(); // Releases decoded video memory on Fire TV
+        } catch (_) {}
+      }
 
       /* ---------------------------------------------------------
          Simulation State & Pools
@@ -1371,6 +1498,12 @@
               })
             )
           );
+
+          // Cap tile cache at 18 images (two 3x3 frames) to avoid Silk memory reloads
+          while (liveRadar.tiles.size > 18) {
+            const oldestKey = liveRadar.tiles.keys().next().value;
+            liveRadar.tiles.delete(oldestKey);
+          }
 
           if (!loadedAny) throw new Error('no-tiles');
 
@@ -1794,14 +1927,28 @@
               if (!c64.basicDoneAt) c64.basicDoneAt = now + 900;
               if (now >= c64.basicDoneAt) {
                 c64.phase = 'LOADING'; c64.loadingStartedAt = now;
-                if (c64.game.kind === 'png') { if (c64.game.imgFile) ensurePngLoaded(c64.game.imgFile); c64.loadingEndsAt = now + randomBetweenMs(5000, 10000); startC64Video(pickLoadLoopVideoSrc(), true); }
+                if (c64.game.kind === 'png') { if (c64.game.imgFile) ensurePngLoaded(c64.game.imgFile, (c64.game.pngFallbackChain || []).slice(1)); c64.loadingEndsAt = now + randomBetweenMs(5000, 10000); startC64Video(pickLoadLoopVideoSrc(), true); }
                 else if (c64.game.kind === 'mp4' && c64.game.videoFile) { c64.loadingEndsAt = now + C64_VIDEO_SAFETY_MAX_MS; startC64Video(c64.game.videoFile, false); }
                 else c64.loadingEndsAt = now + C64_DEFAULT_LOAD_MS;
               }
             }
           } else if (c64.phase === 'LOADING') {
-            const vid = c64ActiveVideoEl, mp4Ended = !!(c64.game.kind === 'mp4' && vid && (vid.ended || (Number.isFinite(vid.duration) && vid.duration > 0 && vid.currentTime >= vid.duration - 0.08)));
-            if (now >= (c64.loadingEndsAt || now) || mp4Ended) { stopC64Video(); if (c64.game.kind === 'png') { c64.phase = 'GAME'; c64.gameEndsAt = now + randomBetweenMs(10000, 20000); } else { finishC64InterludeToTerminal(); return; } }
+            const vid = c64ActiveVideoEl;
+            const mp4Failed = !!(c64.game.kind === 'mp4' && (c64.game.videoFailed || (vid && vid.error)));
+            const mp4Ended = !!(c64.game.kind === 'mp4' && vid && (vid.ended || (Number.isFinite(vid.duration) && vid.duration > 0 && vid.currentTime >= vid.duration - 0.08)));
+            if (mp4Failed && c64.game.pngFallbackChain && c64.game.pngFallbackChain.length) {
+              stopC64Video();
+              const startPng = c64.game.pngFallbackChain[0];
+              ensurePngLoaded(startPng, c64.game.pngFallbackChain.slice(1));
+              c64.game.kind = 'png';
+              c64.game.imgFile = startPng;
+              c64.phase = 'GAME';
+              c64.gameEndsAt = now + randomBetweenMs(10000, 20000);
+            } else if (now >= (c64.loadingEndsAt || now) || mp4Ended) {
+              stopC64Video();
+              if (c64.game.kind === 'png') { c64.phase = 'GAME'; c64.gameEndsAt = now + randomBetweenMs(10000, 20000); }
+              else { finishC64InterludeToTerminal(); return; }
+            }
           } else if (c64.phase === 'GAME' && now >= (c64.gameEndsAt || now + C64_GAME_DURATION_MS)) { finishC64InterludeToTerminal(); return; }
         }
 
@@ -1871,7 +2018,7 @@
         ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.44)'; for (let sy = Math.floor(y); sy < y + h; sy += 3) ctx.fillRect(x, sy, w, 1.5); ctx.restore();
       }
       function applyCrtOutput(sourceCanvas, bounds) {
-        if (cal.crtCurved !== false && crtWebGl) {
+        if (cal.crtCurved === true && crtWebGl) {
           if (!crtWebGl.render(sourceCanvas, bounds)) { crtCtx.clearRect(0, 0, 1920, 1080); crtCtx.drawImage(sourceCanvas, 0, 0); crtCanvas.classList.add('fallback-visible'); }
         } else {
           crtWebGlCanvas.style.display = 'none';
@@ -1977,6 +2124,7 @@
       function renderC64Mode(ctx, now) {
         const c64 = sim.c64State, r43 = compute4by3RectInsideCrt(cal.crtQuad, cal.crtArcs);
         const imgEntry = c64.game.imgFile ? c64ImageCache[c64.game.imgFile] : null;
+        const noGameEntry = c64ImageCache[C64_NO_GAME_PNG];
         if (c64.phase === 'PRE_BLIP') {
           ctx.fillStyle = '#4dff5e'; ctx.font = getTerminalFontString(21, false);
           for (let i = 0; i <= Math.min(c64.lineIdx, c64.lines.length - 1); i++) ctx.fillText(i < c64.lineIdx ? c64.lines[i] : c64.lines[i].slice(0, c64.charIdx), r43.x + 28, r43.y + 64 + i * 38);
@@ -1994,6 +2142,7 @@
         }
         if (c64.phase === 'LOADING' && c64ActiveVideoEl && c64ActiveVideoEl.readyState >= 1) { ctx.drawImage(c64ActiveVideoEl, r43.x, r43.y, r43.w, r43.h); return; }
         if (imgEntry && imgEntry.loaded) { ctx.drawImage(imgEntry.img, r43.x, r43.y, r43.w, r43.h); return; }
+        if (noGameEntry && noGameEntry.loaded) { ctx.drawImage(noGameEntry.img, r43.x, r43.y, r43.w, r43.h); return; }
         ctx.fillStyle = '#18134c'; ctx.fillRect(r43.x, r43.y, r43.w, r43.h);
       }
 
@@ -2058,6 +2207,15 @@
         for (let s = 0; s < 7; s++) { ctx.beginPath(); ctx.moveTo(segs[s][0][0], segs[s][0][1]); for (let p = 1; p < segs[s].length; p++) ctx.lineTo(segs[s][p][0], segs[s][p][1]); ctx.closePath(); ctx.fillStyle = mask[s] ? litColor : unlitColor; ctx.fill(); }
       }
 
+      const SCOPE_TINT_ALPHA = {
+        NWS_BUCKHALL: 0.22,
+        AIRSPACE_RADAR: 0.18,
+        'DEEP-SP': 0.20,
+        'WOW-RF': 0.20,
+        ORBIT: 0.15,
+        'ORBIT-AOS': 0.15
+      };
+
       function renderRackInstruments(now) {
         rackCtx.clearRect(0, 0, 1920, 1080);
         const ev = sim.mode === 'ANOMALY' ? sim.anomalyEvent : null, evType = ev ? ev.type : null;
@@ -2091,9 +2249,31 @@
         const gpsCfg = cal.gpsLed;
         if (gpsCfg && !sim.powerOff) { const gpsState = getGpsLedState(now, ev, evType, powerSagActive); if (gpsState.lit) drawRealisticLed(rackCtx, gpsCfg.x, gpsCfg.y, gpsCfg.r, gpsState.rgb, gpsState.intensity * rackPowerFactor); }
 
-        const sc = cal.scope, scopeAlpha = sim.powerOff ? 0 : powerSagActive ? 0.25 : sim.brownoutActive ? Math.max(0.12, rackPowerFactor * (shouldFlatline ? 0.65 : 1)) : 1;
-        rackCtx.save(); rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, sc.clipR, 0, Math.PI * 2); rackCtx.clip();
-        rackCtx.fillStyle = '#040c07'; rackCtx.fillRect(sc.cx - sc.clipR, sc.cy - sc.clipR, sc.clipR * 2, sc.clipR * 2); rackCtx.globalAlpha = scopeAlpha;
+        const sc = cal.scope;
+        const scopeAlpha = sim.powerOff
+          ? 0
+          : powerSagActive
+            ? 0.25
+            : sim.brownoutActive
+              ? Math.max(0.12, rackPowerFactor * (shouldFlatline ? 0.65 : 1))
+              : 1;
+
+        rackCtx.save();
+        rackCtx.beginPath();
+        rackCtx.arc(sc.cx, sc.cy, sc.clipR, 0, Math.PI * 2);
+        rackCtx.clip();
+
+        const baseTint = SCOPE_TINT_ALPHA[evType] ?? SCOPE_TINT_ALPHA[sim.mode] ?? 0;
+        const tintAlpha = baseTint * scopeAlpha;
+        if (!sim.powerOff && tintAlpha > 0) {
+          rackCtx.save();
+          rackCtx.globalAlpha = tintAlpha;
+          rackCtx.fillStyle = '#040c07';
+          rackCtx.fillRect(sc.cx - sc.clipR, sc.cy - sc.clipR, sc.clipR * 2, sc.clipR * 2);
+          rackCtx.restore();
+        }
+
+        rackCtx.globalAlpha = scopeAlpha;
         if (!sim.powerOff) {
           const isWxRadar = sim.mode === 'NWS_BUCKHALL', isAirRadar = sim.mode === 'AIRSPACE_RADAR', twoPi = Math.PI * 2;
           if (isWxRadar) {
@@ -2190,7 +2370,8 @@
           if (!vu) return;
           rackCtx.save(); rackCtx.beginPath(); rackCtx.rect(vu.cx - 80, vu.cy - 90, 160, (vu.clipY || vu.cy - 12) - (vu.cy - 90)); rackCtx.clip();
           const ang = -Math.PI * 0.76 + Math.max(0, Math.min(1, lvl)) * (Math.PI * 0.52);
-          rackCtx.strokeStyle = '#1c1812'; rackCtx.lineWidth = 2.4; rackCtx.beginPath(); rackCtx.moveTo(vu.cx, vu.cy); rackCtx.lineTo(vu.cx + Math.cos(ang) * (vu.len || 54), vu.cy + Math.sin(ang) * (vu.len || 54)); rackCtx.stroke(); rackCtx.restore();
+          rackCtx.strokeStyle = '#1c1812'; rackCtx.lineWidth = 2.4; rackCtx.beginPath();
+          rackCtx.moveTo(vu.cx, vu.cy); rackCtx.lineTo(vu.cx + Math.cos(ang) * (vu.len || 54), vu.cy + Math.sin(ang) * (vu.len || 54)); rackCtx.stroke(); rackCtx.restore();
         });
       }
 
@@ -2262,7 +2443,7 @@
 
       function openSettingsModal() {
         draftGames = structuredClone(gameConfigs);
-        curvedToggleEl.checked = cal.crtCurved !== false;
+        curvedToggleEl.checked = cal.crtCurved === true;
         gpsEnabledEl.checked = locationConfig.gpsEnabled !== false;
         zipCodeEl.value = locationConfig.zip || '';
         sceneOverrideEl.value = '';
@@ -2277,24 +2458,31 @@
       settingsBackdropEl.addEventListener('click', (e) => { if (e.target === settingsBackdropEl) closeSettingsModal(); });
       document.getElementById('btn-add-game').addEventListener('click', () => { draftGames.push({ name: '', type: 'png', url: '' }); renderGameRows(); updateLocalFolderSummary(); });
       document.getElementById('btn-toggle-cal-from-settings').addEventListener('click', () => { closeSettingsModal(); toggleCalibration(true); });
-      document.getElementById('btn-copy-games-json').addEventListener('click', () => { navigator.clipboard?.writeText(JSON.stringify(draftGames, null, 2)).catch(() => {}); settingsStatusEl.textContent = 'Copied config JSON.'; });
+      document.getElementById('btn-copy-games-json').addEventListener('click', () => {
+        const payload = buildTerminalConfigPayload();
+        payload.c64Games = structuredClone(draftGames);
+        navigator.clipboard?.writeText(JSON.stringify(payload, null, 2)).catch(() => {});
+        settingsStatusEl.textContent = 'Copied unified config JSON.';
+      });
       document.getElementById('btn-download-games-json').addEventListener('click', () => {
-        const blob = new Blob([JSON.stringify(draftGames, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'retro_terminal_c64_games.json';
+        const payload = buildTerminalConfigPayload();
+        payload.c64Games = structuredClone(draftGames);
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'retro_terminal_config.json';
         document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
       });
       document.getElementById('btn-save-games-json').addEventListener('click', () => {
-        cal.crtCurved = !!curvedToggleEl.checked; saveCalibration();
+        cal.crtCurved = !!curvedToggleEl.checked;
         locationConfig.gpsEnabled = !!gpsEnabledEl.checked;
         locationConfig.zip = String(zipCodeEl.value || '').trim();
-        saveLocationConfig();
-        pollWeatherForActiveLocation().then(() => pollOverheadAirspace());
 
         const cleaned = draftGames
           .map((i) => ({ name: String(i.name || '').trim(), type: i.type === 'mp4' ? 'mp4' : 'png', url: String(i.url || '').trim() }))
           .filter((i) => i.name.length > 0);
         gameConfigs = cleaned.length ? cleaned : structuredClone(DEFAULT_GAME_CONFIGS);
-        try { localStorage.setItem(C64_GAMES_STORAGE_KEY, JSON.stringify(gameConfigs)); } catch (_) {}
+        saveTerminalState();
+
+        pollWeatherForActiveLocation().then(() => pollOverheadAirspace());
 
         const chosen = sceneOverrideEl.value;
         if (chosen) {
@@ -2302,7 +2490,7 @@
           else setMode(chosen);
         }
 
-        settingsStatusEl.textContent = `Saved${chosen ? ` · Launched ${chosen}` : ''}.`;
+        settingsStatusEl.textContent = `Saved to retro_terminal${chosen ? ` · Launched ${chosen}` : ''}.`;
         setTimeout(() => { if (settingsBackdropEl.classList.contains('open')) closeSettingsModal(); }, 280);
       });
 
