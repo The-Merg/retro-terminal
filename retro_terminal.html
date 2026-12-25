@@ -553,7 +553,7 @@
         </div>
 
         <div class="section-bar">
-          <span class="section-label">LAUNCH SCENE OR ANOMALY ON APPLY</span>
+          <span class="section-label">LAUNCH SCENE OR ANOMALY (INSTANT)</span>
         </div>
         <div class="game-row single-col">
           <select id="cfg-scene-override" class="game-type-select">
@@ -2990,6 +2990,20 @@
         updateLocalFolderSummary(files.length);
       });
 
+      function commitSettingsFromModal() {
+        cal.crtCurved = !!curvedToggleEl.checked;
+        cal.radarTimestampEnabled = !!radarTimestampToggleEl.checked;
+        setSfxEnabled(!!sfxToggleEl.checked, { skipSave: true, silent: true });
+        locationConfig.gpsEnabled = !!gpsEnabledEl.checked;
+        locationConfig.zip = String(zipCodeEl.value || '').trim();
+
+        const cleaned = draftGames
+          .map((i) => ({ name: String(i.name || '').trim(), type: i.type === 'mp4' ? 'mp4' : 'png', url: String(i.url || '').trim() }))
+          .filter((i) => i.name.length > 0);
+        gameConfigs = cleaned.length ? cleaned : structuredClone(DEFAULT_GAME_CONFIGS);
+        saveTerminalState();
+      }
+
       function launchDraftGameInC64(entry) {
         const cleanName = String(entry.name || '').trim() || 'GAME';
         const cfg = {
@@ -2997,16 +3011,7 @@
           type: entry.type === 'mp4' ? 'mp4' : 'png',
           url: String(entry.url || '').trim()
         };
-        cal.crtCurved = !!curvedToggleEl.checked;
-        cal.radarTimestampEnabled = !!radarTimestampToggleEl.checked;
-        setSfxEnabled(!!sfxToggleEl.checked, { skipSave: true, silent: true });
-        locationConfig.gpsEnabled = !!gpsEnabledEl.checked;
-        locationConfig.zip = String(zipCodeEl.value || '').trim();
-        const cleaned = draftGames
-          .map((i) => ({ name: String(i.name || '').trim(), type: i.type === 'mp4' ? 'mp4' : 'png', url: String(i.url || '').trim() }))
-          .filter((i) => i.name.length > 0);
-        gameConfigs = cleaned.length ? cleaned : structuredClone(DEFAULT_GAME_CONFIGS);
-        saveTerminalState();
+        commitSettingsFromModal();
         closeSettingsModal();
         setMode('C64_BASIC', { silent: true, directGameConfig: cfg });
       }
@@ -3090,8 +3095,19 @@
       }
       function closeSettingsModal() {
         hideZipMatches();
+        sceneOverrideEl.value = '';
         settingsBackdropEl.classList.remove('open');
       }
+
+      sceneOverrideEl.addEventListener('change', () => {
+        const chosen = sceneOverrideEl.value;
+        if (!chosen) return;
+        commitSettingsFromModal();
+        pollWeatherForActiveLocation().then(() => pollOverheadAirspace());
+        closeSettingsModal();
+        if (chosen.startsWith('ANOMALY:')) setMode('ANOMALY', { forcedTag: chosen.slice('ANOMALY:'.length) });
+        else setMode(chosen);
+      });
 
       document.getElementById('btn-close-settings').addEventListener('click', closeSettingsModal);
       settingsBackdropEl.addEventListener('click', (e) => { if (e.target === settingsBackdropEl) closeSettingsModal(); });
@@ -3117,18 +3133,7 @@
         document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
       });
       document.getElementById('btn-save-games-json').addEventListener('click', () => {
-        cal.crtCurved = !!curvedToggleEl.checked;
-        cal.radarTimestampEnabled = !!radarTimestampToggleEl.checked;
-        setSfxEnabled(!!sfxToggleEl.checked, { skipSave: true, silent: true });
-        locationConfig.gpsEnabled = !!gpsEnabledEl.checked;
-        locationConfig.zip = String(zipCodeEl.value || '').trim();
-
-        const cleaned = draftGames
-          .map((i) => ({ name: String(i.name || '').trim(), type: i.type === 'mp4' ? 'mp4' : 'png', url: String(i.url || '').trim() }))
-          .filter((i) => i.name.length > 0);
-        gameConfigs = cleaned.length ? cleaned : structuredClone(DEFAULT_GAME_CONFIGS);
-        saveTerminalState();
-
+        commitSettingsFromModal();
         pollWeatherForActiveLocation().then(() => pollOverheadAirspace());
 
         const chosen = sceneOverrideEl.value;
