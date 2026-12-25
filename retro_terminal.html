@@ -627,7 +627,7 @@
       const C64_NO_GAME_PNG = './c64/c64_no_game.png';
       const C64_INK_COLOR = '#7689e4';
       const ENABLE_AIRSPACE_BOGEY_BLIP = true;
-      const BLIP_STYLES = ['DOUBLE_PULSE', 'AMBER_DECAY', 'RING_PINCH', 'CROSS_COLLAPSE'];
+      const BLIP_STYLES = ['DOUBLE_PULSE'];
 
       function randomBetweenMs(minMs, maxMs) {
         return Math.round(minMs + Math.random() * (maxMs - minMs));
@@ -2060,6 +2060,7 @@
             title: `LOW VOLTAGE // ${flickerProfile} SAG`, steps, stepIdx: 0, lastStepAt: performance.now(),
             stepIntervalMs: randomBetweenMs(Math.round(avgStepMs * 0.8), Math.round(avgStepMs * 1.2)), avgStepMs,
             collapseStarted: false, flickerProfile, scopeFlatline, flatlineThreshold, blipStyle: BLIP_STYLES[0],
+            blipTint: Math.random() < 0.5 ? 'GREEN' : 'AMBER',
             clockCode: pickSceneClockCode('GRID_PWR', null), phaseOffset: Math.random() * 1000
           };
           pushLog(steps[0], '#ffbe3b', 'PWR');
@@ -2146,13 +2147,11 @@
           const el = now - sim.collapseTimer, cd = sim.collapseDurations || { horiz: 1500, dotShrink: 1400, dotBlip: 1100 };
           if (sim.collapsePhase === 'HORIZ_LINE' && el > cd.horiz) { sim.collapsePhase = 'DOT_SHRINK'; sim.collapseTimer = now; }
           else if (sim.collapsePhase === 'DOT_SHRINK' && el > cd.dotShrink) {
-            const prevBlip = sim.lastModeByFamily.pwr_blip_active;
-            const candidates = BLIP_STYLES.filter((s) => s !== prevBlip);
-            const chosenBlip = candidates[Math.floor(Math.random() * candidates.length)];
+            const chosenBlip = BLIP_STYLES[0];
             sim.lastModeByFamily.pwr_blip_active = chosenBlip;
             if (sim.activeStory) sim.activeStory.blipStyle = chosenBlip;
             sim.collapsePhase = 'DOT_BLIP'; sim.collapseTimer = now;
-            playBlipTone(chosenBlip === 'AMBER_DECAY' ? 660 : chosenBlip === 'RING_PINCH' ? 1140 : 980, 0.11, 0.055);
+            playBlipTone(sim.activeStory && sim.activeStory.blipTint === 'AMBER' ? 660 : 980, 0.11, 0.055);
           } else if (sim.collapsePhase === 'DOT_BLIP' && el > cd.dotBlip) { sim.collapsePhase = 'BLACKOUT'; sim.collapseTimer = now; sim.powerOff = true; sim.brownoutActive = false; }
           else if (sim.collapsePhase === 'BLACKOUT' && el > 2400) { sim.collapsePhase = 'COLD_BOOT'; sim.collapseTimer = now; triggerCrtPowerOn(950); sim.logLines = []; pushLog('POWER RESTORED // 120.1V RMS', '#4dff5e', 'BOOT'); }
           else if (sim.collapsePhase === 'COLD_BOOT' && el > 3600) { sim.collapsePhase = 'NONE'; setMode('AEGIS_84', { silent: true }); return; }
@@ -2336,36 +2335,94 @@
           const quad = cal.crtQuad, minX = Math.min(quad.tl.x, quad.bl.x), maxX = Math.max(quad.tr.x, quad.br.x), minY = Math.min(quad.tl.y, quad.tr.y), maxY = Math.max(quad.bl.y, quad.br.y);
           const w = Math.max(1, maxX - minX), h = Math.max(1, maxY - minY), cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, elapsed = now - sim.collapseTimer, cd = sim.collapseDurations || { horiz: 1500, dotShrink: 1400, dotBlip: 1100 };
           if (sim.collapsePhase === 'HORIZ_LINE') {
-            const p = Math.min(1, elapsed / cd.horiz), ease = p * p * (3 - 2 * p), lineH = Math.max(4, h * (1 - ease * 0.985)), jitterY = Math.sin(now * 0.09) * 4 * (1 - ease);
-            crtCtx.fillStyle = '#030504'; crtCtx.fillRect(minX, minY, w, h); crtCtx.save(); crtCtx.shadowColor = 'rgba(180, 255, 205, 0.9)'; crtCtx.shadowBlur = 18; crtCtx.fillStyle = '#e8fff0'; crtCtx.fillRect(minX + w * 0.02, cy + jitterY - lineH * 0.5, w * 0.96, lineH); crtCtx.restore();
-            crtCtx.restore(); applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds); return;
+            const p = Math.min(1, elapsed / cd.horiz);
+            const ease = 1 - Math.pow(1 - p, 3.2);
+            const beamH = Math.max(2, Math.min(14, (1 - ease) * 48));
+            const beamW = w * (0.98 - ease * 0.06);
+            const jitterY = Math.sin(now * 0.14) * 2.5 * (1 - ease);
+            const leftX = cx - beamW * 0.5;
+
+            crtCtx.fillStyle = '#030504';
+            crtCtx.fillRect(minX, minY, w, h);
+
+            crtCtx.save();
+            crtCtx.shadowColor = 'rgba(130, 255, 165, 0.75)';
+            crtCtx.shadowBlur = 10;
+            crtCtx.fillStyle = 'rgba(235, 255, 240, 0.95)';
+            crtCtx.fillRect(leftX, cy + jitterY - beamH * 0.5, beamW, beamH);
+            crtCtx.restore();
+
+            crtCtx.restore();
+            applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds);
+            return;
           }
           if (sim.collapsePhase === 'DOT_SHRINK') {
-            const p = Math.min(1, elapsed / cd.dotShrink), ease = p * p * p, spanW = Math.max(14, w * (1 - ease * 0.97)), dotH = Math.max(5, 6 + ease * 14);
-            crtCtx.fillStyle = '#020403'; crtCtx.fillRect(minX, minY, w, h); crtCtx.save(); crtCtx.shadowColor = 'rgba(210, 255, 225, 0.95)'; crtCtx.shadowBlur = 22; crtCtx.fillStyle = '#f2fff6'; crtCtx.fillRect(cx - spanW * 0.5, cy - dotH * 0.5, spanW, dotH); crtCtx.restore();
-            crtCtx.restore(); applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds); return;
+            const p = Math.min(1, elapsed / cd.dotShrink);
+            const ease = p * p * p;
+            const tailW = Math.max(18, w * (1 - ease * 0.94));
+            const coreR = Math.max(3, (1 - ease * 0.65) * 12);
+
+            crtCtx.fillStyle = '#020403';
+            crtCtx.fillRect(minX, minY, w, h);
+
+            crtCtx.save();
+            crtCtx.globalCompositeOperation = 'lighter';
+
+            const streakGrad = crtCtx.createLinearGradient(cx - tailW * 0.5, cy, cx + tailW * 0.5, cy);
+            streakGrad.addColorStop(0, 'rgba(90, 255, 140, 0)');
+            streakGrad.addColorStop(0.3, `rgba(120, 255, 165, ${(0.32 * (1 - ease)).toFixed(3)})`);
+            streakGrad.addColorStop(0.5, `rgba(235, 255, 242, ${(0.85 * (1 - ease * 0.35)).toFixed(3)})`);
+            streakGrad.addColorStop(0.7, `rgba(120, 255, 165, ${(0.32 * (1 - ease)).toFixed(3)})`);
+            streakGrad.addColorStop(1, 'rgba(90, 255, 140, 0)');
+            crtCtx.fillStyle = streakGrad;
+            crtCtx.fillRect(cx - tailW * 0.5, cy - Math.max(1.5, coreR * 0.25), tailW, Math.max(3, coreR * 0.5));
+
+            const glow = crtCtx.createRadialGradient(cx, cy, 0.5, cx, cy, coreR * 2.1);
+            glow.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+            glow.addColorStop(0.4, 'rgba(130, 255, 175, 0.45)');
+            glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            crtCtx.fillStyle = glow;
+            crtCtx.beginPath();
+            crtCtx.arc(cx, cy, coreR * 2.1, 0, Math.PI * 2);
+            crtCtx.fill();
+
+            crtCtx.restore();
+            crtCtx.restore();
+            applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds);
+            return;
           }
           if (sim.collapsePhase === 'DOT_BLIP') {
-            const p = Math.min(1, elapsed / cd.dotBlip), style = (sim.activeStory && sim.activeStory.blipStyle) || 'DOUBLE_PULSE', decay = Math.pow(1 - p, 1.7);
-            crtCtx.fillStyle = '#010202'; crtCtx.fillRect(minX, minY, w, h);
-            if (style === 'DOUBLE_PULSE') {
-              const pulse = p < 0.45 ? Math.sin((p / 0.45) * Math.PI) : p < 0.58 ? 0.12 : Math.sin(((p - 0.58) / 0.42) * Math.PI) * 0.65, radius = Math.max(1.5, (12 + pulse * 11) * decay);
-              const glow = crtCtx.createRadialGradient(cx, cy, 0.5, cx, cy, radius * 3.4);
-              glow.addColorStop(0, `rgba(245, 255, 248, ${(0.95 * Math.max(decay, pulse * 0.7)).toFixed(2)})`); glow.addColorStop(0.45, `rgba(120, 255, 165, ${(0.45 * decay).toFixed(2)})`); glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-              crtCtx.fillStyle = glow; crtCtx.beginPath(); crtCtx.arc(cx, cy, radius * 3.4, 0, Math.PI * 2); crtCtx.fill();
-            } else if (style === 'AMBER_DECAY') {
-              const radius = Math.max(2, (16 - p * 11) * decay), glow = crtCtx.createRadialGradient(cx, cy, 0.5, cx, cy, radius * 3.6);
-              glow.addColorStop(0, `rgba(255, 232, 185, ${(0.92 * decay).toFixed(2)})`); glow.addColorStop(0.5, `rgba(255, 168, 52, ${(0.48 * decay).toFixed(2)})`); glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-              crtCtx.fillStyle = glow; crtCtx.beginPath(); crtCtx.arc(cx, cy, radius * 3.6, 0, Math.PI * 2); crtCtx.fill();
-            } else if (style === 'RING_PINCH') {
-              const ringR = Math.max(2, (1 - p) * Math.min(cal.scope.clipR * 0.35, 48));
-              crtCtx.strokeStyle = `rgba(155, 255, 195, ${(0.75 * (1 - p)).toFixed(2)})`; crtCtx.lineWidth = 2; crtCtx.beginPath(); crtCtx.arc(cx, cy, ringR, 0, Math.PI * 2); crtCtx.stroke();
-              crtCtx.fillStyle = `rgba(240, 255, 245, ${(0.95 * decay).toFixed(2)})`; crtCtx.beginPath(); crtCtx.arc(cx, cy, Math.max(1.5, 11 * decay), 0, Math.PI * 2); crtCtx.fill();
-            } else {
-              const arm = Math.max(6, (1 - p) * 64), thick = Math.max(2, 8 * decay);
-              crtCtx.fillStyle = `rgba(225, 255, 236, ${(0.88 * decay).toFixed(2)})`; crtCtx.fillRect(cx - arm, cy - thick * 0.5, arm * 2, thick); crtCtx.fillRect(cx - thick * 0.5, cy - arm, thick, arm * 2);
-            }
-            crtCtx.restore(); applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds); return;
+            const p = Math.min(1, elapsed / cd.dotBlip);
+            const decay = Math.pow(1 - p, 1.7);
+            const pulse =
+              p < 0.45
+                ? Math.sin((p / 0.45) * Math.PI)
+                : p < 0.58
+                  ? 0.12
+                  : Math.sin(((p - 0.58) / 0.42) * Math.PI) * 0.65;
+            const radius = Math.max(1.5, (12 + pulse * 11) * decay);
+
+            const isAmberBase = sim.activeStory && sim.activeStory.blipTint === 'AMBER';
+            const tailMix = Math.pow(p, 1.4);
+            const baseR = isAmberBase ? 255 : Math.round(120 + tailMix * 135);
+            const baseG = isAmberBase ? 190 : Math.round(255 - tailMix * 65);
+            const baseB = isAmberBase ? 59 : Math.round(165 - tailMix * 106);
+
+            crtCtx.fillStyle = '#010202';
+            crtCtx.fillRect(minX, minY, w, h);
+
+            const glow = crtCtx.createRadialGradient(cx, cy, 0.5, cx, cy, radius * 3.4);
+            glow.addColorStop(0, `rgba(255, 250, 235, ${(0.95 * Math.max(decay, pulse * 0.7)).toFixed(2)})`);
+            glow.addColorStop(0.45, `rgba(${baseR}, ${baseG}, ${baseB}, ${(0.45 * decay).toFixed(2)})`);
+            glow.addColorStop(1, `rgba(${baseR}, ${baseG}, ${baseB}, 0)`);
+            crtCtx.fillStyle = glow;
+            crtCtx.beginPath();
+            crtCtx.arc(cx, cy, radius * 3.4, 0, Math.PI * 2);
+            crtCtx.fill();
+
+            crtCtx.restore();
+            applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds);
+            return;
           }
         }
 
