@@ -562,6 +562,7 @@
               <option value="AEGIS_84">AEGIS-84 (IDLE TELEMETRY)</option>
               <option value="NWS_BUCKHALL">WX RADAR (LIVE / FALLBACK)</option>
               <option value="AIRSPACE_RADAR">AIRSPACE RADAR</option>
+              <option value="MATRIX_RAIN">MATRIX RAIN (WHITE-RABBIT IDS)</option>
               <option value="GRID_PWR">LOW VOLT (GRID DRAIN)</option>
               <option value="WOPR_DIALOUT">WOPR DIALOUT</option>
               <option value="C64_BASIC">C64 GAME</option>
@@ -1516,6 +1517,7 @@
         liveFlights: [],
         activeStory: null,
         anomalyEvent: null,
+        matrixRain: null,
         wxWrapLogged: false,
         wxWrapLine: '',
         logLines: [],
@@ -1568,11 +1570,123 @@
         'TAPE-ECC': ['ECC-', 'PARI', 'REMP', 'CRC-'],
         NWS_BUCKHALL: ['DBZ-', 'WX-S', 'KLWX', 'GUST'],
         AIRSPACE_RADAR: ['TCAS', 'BOGY', 'RADR', 'IFF-'],
+        MATRIX_RAIN: ['MTRX', 'RAIN', 'GLY-', 'CODE'],
         WOPR_DIALOUT: ['300B', 'WOPR', 'CHSS', 'ATDT'],
         C64_BASIC: ['C64 ', 'VIC2', 'KERN', 'LOAD'],
         RETRO_OS: ['DOS5', 'PROS', 'SHLL', 'BOOT'],
         GRID_PWR: ['LO-V', 'SAG-', 'UPS-', 'TRIP']
       };
+
+      const MATRIX_ACT_BANKS = {
+        act1: [
+          ['IDS ALERT // UNAUTHORIZED INJECTION ON UART-0', 'WAKE UP, NEO...', 'THE MATRIX HAS YOU...', 'FOLLOW THE WHITE RABBIT.'],
+          ['PERIMETER BREACH // UNKNOWN CARRIER ON BUS-2', 'KNOCK, KNOCK, NEO.', 'FREE YOUR MIND.', 'TRACING SIGNAL...'],
+          ['ANOMALOUS PACKET STORM // SUB-CARRIER HIJACK', 'RED PILL OR BLUE PILL?', 'HOW DEEP DOES THE RABBIT HOLE GO?'],
+          ['GATEWAY SPOOF DETECTED // PHANTOM TTY ATTACHED', 'STOP TRYING TO HIT ME AND HIT ME.', 'HOLDING LINE FOR TRACE...'],
+          ['RING-0 HOOK ATTEMPT // UNVERIFIED CODEPAGE', 'WELCOME TO THE DESERT OF THE REAL.', 'ISOLATING STREAM...'],
+          ['MODEM CARRIER DRIFT // SENTINEL PING ON CH-9', 'YOU TAKE THE BLUE PILL, THE STORY ENDS.', 'RED PILL SELECTED // OPENING GLYPH SCOPE'],
+          ['PARITY FAULT OVERRIDE // ROGUE CONSTRUCT', 'MR. ANDERSON... WE MISSED YOU.', 'SCANNING GLYPH MATRIX...'],
+          ['BUFFER EXFILTRATION // NEURAL RELAY ACTIVE', 'DODGE THIS.', 'ENGAGING TRACE COUNTERMEASURE...']
+        ],
+        act3: [
+          'TRACE LOCKED // ISOLATING INJECTION NODE',
+          'ROUTE PINNED // CARRIER HANDSHAKE SEVERED',
+          'COUNTERMEASURE ARMED // DRAINING GHOST SOCKET',
+          'SOURCE COORDS TRIANGULATED // CONTAINMENT ACTIVE',
+          'SENTINEL FILTER ENGAGED // DROPPING PHANTOM FRAMES',
+          'UPLINK COLLAPSED // QUARANTINING SUB-CARRIER',
+          'ECHO VECTOR REVERSE-LOCKED // PORT SINKED',
+          'DECRYPTION COMPLETE // SEVERING PARASITIC LINK'
+        ],
+        act4: [
+          ['COUNTERMEASURE LOCKED // ROUTE SEVERED', 'THERE IS NO SPOON.', 'INTRUSION NEUTRALIZED — RESUMING AEGIS-84'],
+          ['GATEWAY SEALED // PARITY RESTORED', 'I KNOW KUNG FU.', 'HOSTILE STREAM DROPPED — AEGIS-84 NOMINAL'],
+          ['UPLINK PURGED // PHANTOM NODE OFFLINE', 'NO ONE CAN BE TOLD WHAT THE MATRIX IS.', 'CONNECTION TERMINATED — RESUMING TELEMETRY'],
+          ['CONTAINMENT VERIFIED // ZERO DRIFT', 'HE IS BEGINNING TO BELIEVE.', 'INTRUSION CLEARED — AEGIS-84 STANDING BY'],
+          ['SOCKET DRAINED // WATCHDOG RESET', 'I CAN ONLY SHOW YOU THE DOOR.', 'PERIMETER SECURED — RETURNING TO CONSOLE'],
+          ['CARRIER SILENCED // CHECKSUM CLEAN', 'GOODBYE, MR. ANDERSON.', 'THREAT CONTAINED — RESUMING LIVE FEED'],
+          ['TRAPDOOR CLOSED // BUS-2 NOMINAL', 'THERE IS NO PROGRAM. ONLY THE SIGNAL.', 'TRACE ARCHIVED — AEGIS-84 ACTIVE'],
+          ['INJECTION WIPED // KERNEL VERIFIED', 'WELCOME BACK TO THE REAL WORLD.', 'INTRUSION STOPPED — TELEMETRY NOMINAL']
+        ]
+      };
+
+      const MATRIX_RARE_BANKS = {
+        act1: [
+          ['KERNEL DEJA VU // SAME FRAME TWICE ON BUS-0', 'A GLITCH IN THE MATRIX.', 'HOLDING THE LINE FOR TRACE...'],
+          ['CONSTRUCT OVERFLOW // ARMORY PORT OPEN', 'GUNS. LOTS OF GUNS.', 'TRACING WEAPONIZED PAYLOAD...'],
+          ['NEURAL SYNC SPIKE // UNSCHEDULED UPLOAD', 'I NEED AN EXIT. FAST.', 'ISOLATING PHANTOM TTY...'],
+          ['SUB-CARRIER ECHO // DEJA VU DETECTED', 'IT MEANS THEY CHANGED SOMETHING.', 'LOCKING GLYPH SCOPE...']
+        ],
+        act3: [
+          'TRACE LOCKED // BLACK CAT CONTAINED',
+          'CONSTRUCT PINNED // EXIT ROUTE SEVERED',
+          'OPERATOR OVERRIDE // DROPPING GHOST LINE',
+          'PARADOX DAMPENED // CARRIER SINKED'
+        ],
+        act4: [
+          ['ARMORY PORT SEALED // PAYLOAD DROPPED', 'SHOW ME.', 'INTRUSION NEUTRALIZED — AEGIS-84 NOMINAL'],
+          ['DEJA VU RESOLVED // FRAME CACHE FLUSHED', 'NEVER SEND A HUMAN TO DO A MACHINE’S JOB.', 'CONNECTION TERMINATED — RESUMING TELEMETRY'],
+          ['EXIT LINE CLOSED // OPERATOR STANDING BY', 'WHAT ARE YOU WAITING FOR?', 'THREAT CONTAINED — AEGIS-84 ACTIVE'],
+          ['PHANTOM NODE WIPED // CHECKSUM 0x0000', 'SOME RULES CAN BE BENT. OTHERS CAN BE BROKEN.', 'INTRUSION STOPPED — TELEMETRY NOMINAL']
+        ]
+      };
+
+      function pickMatrixActVariant(actKey, rareChance = 0.12) {
+        const rarePool = MATRIX_RARE_BANKS[actKey];
+        if (Array.isArray(rarePool) && rarePool.length && Math.random() < rareChance) {
+          const idx = pickVariation(`mtrx_rare_${actKey}`, rarePool.length);
+          return { value: rarePool[idx], isRare: true };
+        }
+        const mainPool = MATRIX_ACT_BANKS[actKey];
+        const idx = pickVariation(`mtrx_${actKey}`, mainPool.length);
+        return { value: mainPool[idx], isRare: false };
+      }
+
+      const MATRIX_WORDS = ['NEO', 'TRINITY', 'MORPHEUS', 'SMITH', 'AEGIS', 'RABBIT', 'ZION', '010101'];
+      const MATRIX_NUMERIC_DROPS = ['303', '1999', '1420', '84', '7F000001'];
+
+      function createMatrixDrop(cIdx, charset, h) {
+        const isNumeric = Math.random() < 0.12;
+        const word = !isNumeric && Math.random() < 0.14
+          ? MATRIX_WORDS[Math.floor(Math.random() * MATRIX_WORDS.length)]
+          : null;
+        const numStr = isNumeric
+          ? MATRIX_NUMERIC_DROPS[Math.floor(Math.random() * MATRIX_NUMERIC_DROPS.length)]
+          : null;
+        const chars = Array.from({ length: 32 }, () => charset[Math.floor(Math.random() * charset.length)]);
+        const tag = word || numStr;
+        if (tag) {
+          for (let i = 0; i < tag.length; i++) chars[i] = tag[i];
+        }
+        return {
+          colIdx: cIdx,
+          y: -Math.random() * h,
+          speed: 95 + Math.random() * 190,
+          len: 8 + Math.floor(Math.random() * 18),
+          tickAt: 0,
+          chars,
+          word,
+          numStr,
+          glintRow: Math.floor(Math.random() * 16),
+          glintColor: Math.random() < 0.5 ? '#5ce8ff' : '#ffbe3b',
+          splitLead: Math.random() < 0.18
+        };
+      }
+
+      function initMatrixRain() {
+        const ts = cal.textSafe;
+        const colW = 20;
+        const cols = Math.max(12, Math.ceil(ts.w / colW));
+        const charset = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789Z:・.=*+-<>';
+        const drops = Array.from({ length: cols }, (_, cIdx) => createMatrixDrop(cIdx, charset, ts.h));
+        return {
+          colW,
+          charset,
+          drops,
+          catMirror: { active: false, anchorCol: 0, span: 2, until: 0, nextAt: performance.now() + 5000 },
+          dialGhost: { text: '', until: 0, nextAt: performance.now() + 4500 }
+        };
+      }
 
       function pickVariation(key, count) {
         const prev = sim.lastModeByFamily[key];
@@ -2040,7 +2154,7 @@
         const wasOff = sim.powerOff;
         sim.mode = newMode;
         sim.modeStartedAt = performance.now();
-        sim.typingState = null; sim.c64State = null; sim.anomalyEvent = null;
+        sim.typingState = null; sim.c64State = null; sim.anomalyEvent = null; sim.matrixRain = null;
         sim.wxWrapLogged = false; sim.wxWrapLine = '';
         sim.brownoutActive = false; sim.drainProgress = 0; sim.collapsePhase = 'NONE';
         sim.ledStates.INTRUSION = false; sim.ledStates.BUFFER = false;
@@ -2064,6 +2178,32 @@
             clockCode: pickSceneClockCode('GRID_PWR', null), phaseOffset: Math.random() * 1000
           };
           pushLog(steps[0], '#ffbe3b', 'PWR');
+        } else if (newMode === 'MATRIX_RAIN') {
+          if (wasOff) triggerCrtPowerOn(950);
+          sim.modeDurationMs = randomBetweenMs(28000, 90000);
+          sim.logLines = [];
+          sim.ledStates.INTRUSION = true;
+          const act1Pick = pickMatrixActVariant('act1');
+          const act3Pick = pickMatrixActVariant('act3');
+          const act4Pick = pickMatrixActVariant('act4');
+          sim.activeStory = { title: 'IDS // WHITE-RABBIT STREAM', clockCode: pickSceneClockCode('MATRIX_RAIN', null) };
+          sim.matrixRain = {
+            ...initMatrixRain(),
+            phase: 'INTRO_ALERT',
+            phaseStartedAt: performance.now(),
+            introLines: act1Pick.value,
+            introRare: act1Pick.isRare,
+            lockBanner: act3Pick.value,
+            lockRare: act3Pick.isRare,
+            outroLines: act4Pick.value,
+            outroRare: act4Pick.isRare,
+            outroLogged: false
+          };
+          act1Pick.value.forEach((ln, i) => {
+            const col = i === 0 ? '#ff5544' : (act1Pick.isRare ? '#5ce8ff' : '#4dff5e');
+            pushLog(ln, col, i === 0 ? 'SEC' : 'MTRX');
+          });
+          if (!opts.silent) playBlipTone(940, 0.09, 0.04);
         } else if (newMode === 'WOPR_DIALOUT') {
           if (wasOff) triggerCrtPowerOn(950);
           sim.modeDurationMs = 180000; sim.logLines = [];
@@ -2118,7 +2258,7 @@
           sim.modeDurationMs = randomBetweenMs(3 * 60 * 1000, 9 * 60 * 1000); sim.logLines = [];
           AEGIS_TEMPLATES[pickVariation('aegis', AEGIS_TEMPLATES.length)].forEach((ln) => pushLog(ln, '#4dff5e', 'AEGIS'));
         }
-        if (!opts.silent && newMode !== 'ANOMALY') playBlipTone(620, 0.05, 0.03);
+        if (!opts.silent && newMode !== 'ANOMALY' && newMode !== 'MATRIX_RAIN') playBlipTone(620, 0.05, 0.03);
       }
 
       setMode('AEGIS_84', { silent: true });
@@ -2158,6 +2298,85 @@
         }
         if (sim.powerOnAnim.active && now - sim.powerOnAnim.start >= sim.powerOnAnim.duration) sim.powerOnAnim.active = false;
         if (sim.powerOff) { sim.vuLevelL += (0 - sim.vuLevelL) * Math.min(1, dtSec * 8); sim.vuLevelR += (0 - sim.vuLevelR) * Math.min(1, dtSec * 8); return; }
+
+        if (sim.mode === 'MATRIX_RAIN' && sim.matrixRain) {
+          const mr = sim.matrixRain;
+          const elapsed = now - mr.phaseStartedAt;
+          const remaining = (sim.modeStartedAt + sim.modeDurationMs) - now;
+
+          if (mr.phase === 'INTRO_ALERT' && elapsed >= 4800) {
+            mr.phase = 'RAIN';
+            mr.phaseStartedAt = now;
+            mr.catMirror.nextAt = now + 4500;
+            mr.dialGhost.nextAt = now + 4000;
+            pushLog('GLYPH STREAM ENGAGED // TRACING ORIGIN...', '#4dff5e', 'MTRX');
+            playBlipTone(880, 0.07, 0.03);
+          } else if (mr.phase === 'RAIN' && remaining <= 6500) {
+            mr.phase = 'TRACE_LOCK';
+            mr.phaseStartedAt = now;
+            pushLog(mr.lockBanner, mr.lockRare ? '#ffbe3b' : '#5ce8ff', 'MTRX');
+            playBlipTone(1040, 0.08, 0.035);
+          } else if (mr.phase === 'TRACE_LOCK' && elapsed >= 2200) {
+            mr.phase = 'OUTRO_HOMAGE';
+            mr.phaseStartedAt = now;
+            sim.ledStates.INTRUSION = false;
+            if (!mr.outroLogged) {
+              mr.outroLogged = true;
+              mr.outroLines.forEach((ln) => pushLog(ln, mr.outroRare ? '#5ce8ff' : '#4dff5e', 'MTRX'));
+            }
+            playBlipTone(540, 0.09, 0.035);
+          }
+
+          if (mr.phase === 'RAIN' || mr.phase === 'TRACE_LOCK') {
+            const h = cal.textSafe.h;
+            const speedScale = mr.phase === 'TRACE_LOCK' ? 0.35 : 1.0;
+
+            if (!mr.catMirror.active && now >= mr.catMirror.nextAt) {
+              mr.catMirror.active = true;
+              mr.catMirror.anchorCol = Math.max(0, Math.min(mr.drops.length - 3, Math.floor(Math.random() * Math.max(1, mr.drops.length - 2))));
+              mr.catMirror.span = Math.random() < 0.45 ? 3 : 2;
+              mr.catMirror.until = now + 1500;
+              mr.catMirror.nextAt = now + 9500 + Math.random() * 7000;
+            } else if (mr.catMirror.active && now >= mr.catMirror.until) {
+              mr.catMirror.active = false;
+            }
+
+            if (!mr.dialGhost.text && now >= mr.dialGhost.nextAt) {
+              mr.dialGhost.text = Math.random() < 0.5 ? '311-555-2368' : 'ATDT // CARRIER';
+              mr.dialGhost.until = now + 1900;
+              mr.dialGhost.nextAt = now + 8500 + Math.random() * 6500;
+            } else if (mr.dialGhost.text && now >= mr.dialGhost.until) {
+              mr.dialGhost.text = '';
+            }
+
+            mr.drops.forEach((d) => {
+              d.y += d.speed * speedScale * dtSec;
+              if (now >= d.tickAt) {
+                d.tickAt = now + 90 + Math.random() * 160;
+                if (!d.word && !d.numStr) {
+                  const idx = Math.floor(Math.random() * d.chars.length);
+                  d.chars[idx] = mr.charset[Math.floor(Math.random() * mr.charset.length)];
+                }
+                if (Math.random() < 0.14) d.glintRow = Math.floor(Math.random() * Math.max(4, d.len));
+                if (Math.random() < 0.1) d.splitLead = !d.splitLead;
+              }
+              if (d.y - d.len * 22 > h) {
+                d.y = -Math.random() * 180;
+                d.speed = 95 + Math.random() * 190;
+                d.len = 8 + Math.floor(Math.random() * 18);
+                d.numStr = Math.random() < 0.12 ? MATRIX_NUMERIC_DROPS[Math.floor(Math.random() * MATRIX_NUMERIC_DROPS.length)] : null;
+                d.word = !d.numStr && Math.random() < 0.14 ? MATRIX_WORDS[Math.floor(Math.random() * MATRIX_WORDS.length)] : null;
+                for (let i = 0; i < d.chars.length; i++) {
+                  d.chars[i] = mr.charset[Math.floor(Math.random() * mr.charset.length)];
+                }
+                const tag = d.word || d.numStr;
+                if (tag) {
+                  for (let i = 0; i < tag.length; i++) d.chars[i] = tag[i];
+                }
+              }
+            });
+          }
+        }
 
         if (sim.mode === 'NWS_BUCKHALL' && !sim.wxWrapLogged && now >= sim.modeStartedAt + sim.modeDurationMs - 3800) { sim.wxWrapLogged = true; pushLog(sim.wxWrapLine || WX_WRAP_LINES[0], '#5ce8ff', 'WX'); }
 
@@ -2274,7 +2493,12 @@
         const pwrScale = sim.brownoutActive ? Math.max(0.15, 1 - sim.drainProgress * 0.75) : 1;
         let targetL = (0.25 + 0.45 * Math.abs(Math.sin(now * 0.0023))) * pwrScale;
         let targetR = sfxEnabled ? (0.30 + 0.42 * Math.abs(Math.cos(now * 0.0019 + 0.7))) * pwrScale : 0;
-        if (sim.mode === 'ANOMALY' && sim.anomalyEvent) {
+        if (sim.mode === 'MATRIX_RAIN' && sim.matrixRain) {
+          const mrp = sim.matrixRain.phase;
+          const mLevel = mrp === 'INTRO_ALERT' ? 0.76 : mrp === 'RAIN' ? 0.56 : mrp === 'TRACE_LOCK' ? 0.84 : 0.24;
+          targetL = (mLevel + Math.sin(now * 0.015) * 0.12) * pwrScale;
+          targetR = sfxEnabled ? (mLevel * 0.85) * pwrScale : 0;
+        } else if (sim.mode === 'ANOMALY' && sim.anomalyEvent) {
           const ev = sim.anomalyEvent;
           if (ev.type === 'SOLAR') { targetL = Math.min(1, 0.18 + Math.random() * 0.72 * ev.fluxJitter) * pwrScale; targetR = sfxEnabled ? Math.min(1, 0.18 + Math.random() * 0.72 * ev.fluxJitter) * pwrScale : 0; }
           else if (ev.type === 'SEISMIC') { const kick = ev.phase === 'S_WAVE' ? 0.55 + ev.intensity * 0.45 : ev.phase === 'P_WAVE' ? 0.22 + ev.intensity * 0.35 : 0.12 + ev.intensity * 0.22; targetL = Math.min(1, kick) * pwrScale; targetR = sfxEnabled ? Math.min(1, kick * 0.96) * pwrScale : 0; }
@@ -2295,7 +2519,7 @@
               sim.modeStartedAt = now; sim.modeDurationMs = randomBetweenMs(3 * 60 * 1000, 9 * 60 * 1000);
               pushLog('HEARTBEAT CHECK // ALL RAILS NOMINAL — NO ANOMALIES', '#4dff5e', 'AEGIS');
             } else {
-              const eventPool = ['NWS_BUCKHALL', 'AIRSPACE_RADAR', 'ANOMALY', 'WOPR_DIALOUT', 'C64_BASIC', 'RETRO_OS', 'GRID_PWR'];
+              const eventPool = ['NWS_BUCKHALL', 'AIRSPACE_RADAR', 'MATRIX_RAIN', 'ANOMALY', 'WOPR_DIALOUT', 'C64_BASIC', 'RETRO_OS', 'GRID_PWR'];
               setMode(eventPool[Math.floor(Math.random() * eventPool.length)], { silent: true });
             }
           } else setMode('AEGIS_84', { silent: true });
@@ -2325,6 +2549,105 @@
         if (profile === 'HEAVY') return Math.max(0.08, Math.max(0.20, 1 - dp * 0.72) - sagWave * 0.26 * dp - (Math.sin(t * 0.015) > 0.56 ? (0.34 + dp * 0.24) : 0) - ((dp > 0.35 && Math.sin(t * 0.073) > 0.78) ? 0.22 : 0));
         if (profile === 'ROLLING') return Math.max(0.14, Math.max(0.26, 1 - dp * 0.62) - sagWave * 0.18 * dp - Math.pow(0.5 + 0.5 * Math.sin(t * 0.009), 4) * (0.28 + dp * 0.22));
         return Math.max(0.16, Math.max(0.24, 1 - dp * 0.68) - sagWave * 0.22 * dp - (Math.sin(t * 0.013) > 0.72 ? 0.32 : 0));
+      }
+
+      function renderMatrixRainLayer(ctx, mr, ts, spanW, now) {
+        const topY = ts.y + 44;
+        const bottomY = ts.y + ts.h;
+        const rowH = 22;
+        const colW = mr.colW || 20;
+        const width = Math.max(120, spanW || ts.w);
+        const neededCols = Math.ceil(width / colW);
+
+        while (mr.drops.length < neededCols) {
+          mr.drops.push(createMatrixDrop(mr.drops.length, mr.charset, ts.h));
+        }
+
+        const maxRightX = ts.x + width;
+        const mirrorActive = !!(mr.catMirror && mr.catMirror.active);
+        const mirrorSource = mirrorActive ? mr.drops[mr.catMirror.anchorCol] : null;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(ts.x, topY, width, Math.max(40, bottomY - topY));
+        ctx.clip();
+        ctx.textAlign = 'left';
+        ctx.font = getTerminalFontString(19, true);
+
+        for (let cIdx = 0; cIdx < neededCols; cIdx++) {
+          const d = mr.drops[cIdx];
+          const x = ts.x + cIdx * colW;
+          if (x >= maxRightX) break;
+          const isMirrored = mirrorActive && cIdx > mr.catMirror.anchorCol && cIdx < mr.catMirror.anchorCol + mr.catMirror.span;
+          const srcDrop = isMirrored && mirrorSource ? mirrorSource : d;
+          const headRow = Math.floor(srcDrop.y / rowH);
+
+          for (let k = 0; k < srcDrop.len; k++) {
+            const r = headRow - k;
+            const y = topY + r * rowH;
+            if (y < topY - rowH || y > bottomY + rowH) continue;
+            const ch = srcDrop.chars[(Math.abs(r) + srcDrop.colIdx) % srcDrop.chars.length];
+
+            if (k === 0) {
+              const splitX = srcDrop.splitLead ? x + Math.sin(now * 0.09 + cIdx) * 2.5 : x;
+              if (srcDrop.splitLead) {
+                ctx.fillStyle = 'rgba(255, 85, 68, 0.55)';
+                ctx.fillText(ch, splitX - 1.5, y);
+                ctx.fillStyle = 'rgba(92, 232, 255, 0.55)';
+                ctx.fillText(ch, splitX + 1.5, y);
+              }
+              ctx.fillStyle = '#eafff0';
+              ctx.fillText(ch, splitX, y);
+            } else if (k === srcDrop.glintRow) {
+              ctx.fillStyle = srcDrop.glintColor || '#5ce8ff';
+              ctx.fillText(ch, x, y);
+            } else if (isMirrored) {
+              const fade = Math.max(0.16, 1 - k / srcDrop.len);
+              ctx.fillStyle = `rgba(92, 232, 255, ${(fade * 0.85).toFixed(2)})`;
+              ctx.fillText(ch, x, y);
+            } else if (srcDrop.word) {
+              const fade = Math.max(0.24, 1 - k / srcDrop.len);
+              ctx.fillStyle = `rgba(184, 255, 196, ${(fade * 0.95).toFixed(2)})`;
+              ctx.fillText(ch, x, y);
+            } else if (srcDrop.numStr) {
+              const fade = Math.max(0.22, 1 - k / srcDrop.len);
+              ctx.fillStyle = `rgba(255, 190, 59, ${(fade * 0.92).toFixed(2)})`;
+              ctx.fillText(ch, x, y);
+            } else {
+              const fade = Math.max(0.08, 1 - k / srcDrop.len);
+              ctx.fillStyle = `rgba(77, 255, 94, ${(fade * 0.85).toFixed(2)})`;
+              ctx.fillText(ch, x, y);
+            }
+          }
+        }
+
+        if (mr.dialGhost && mr.dialGhost.text) {
+          ctx.save();
+          ctx.font = getTerminalFontString(13, true);
+          ctx.fillStyle = 'rgba(92, 232, 255, 0.36)';
+          ctx.textAlign = 'right';
+          ctx.fillText(mr.dialGhost.text, maxRightX - 4, bottomY - 10);
+          ctx.restore();
+        }
+
+        if (mr.phase === 'TRACE_LOCK') {
+          const boxW = Math.min(width - 40, 620);
+          const boxH = 74;
+          const bx = Math.round(ts.x + (width - boxW) * 0.5);
+          const by = Math.round(topY + (bottomY - topY - boxH) * 0.5);
+          ctx.fillStyle = 'rgba(4, 12, 10, 0.88)';
+          ctx.fillRect(bx, by, boxW, boxH);
+          ctx.strokeStyle = mr.lockRare ? '#ffbe3b' : '#5ce8ff';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(bx, by, boxW, boxH);
+          ctx.font = getTerminalFontString(18, true);
+          ctx.fillStyle = mr.lockRare ? '#ffe299' : '#c8f6ff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(mr.lockBanner || 'TRACE LOCKED', bx + boxW * 0.5, by + boxH * 0.5);
+        }
+
+        ctx.restore();
       }
 
       function renderCrtScreen(now) {
@@ -2447,13 +2770,16 @@
         }
         crtCtx.translate(shakeX, shakeY);
 
-        const ts = cal.textSafe, safeW = Math.max(240, ts.w - Math.max(18, (cal.crtArcs.right || 12) + 12));
+        const ts = cal.textSafe;
+        const safeW = Math.max(240, ts.w - Math.max(9, ((cal.crtArcs.right || 12) + 12) * 0.5));
         crtCtx.fillStyle = sim.brownoutActive ? '#ffbe3b' : '#4dff5e'; crtCtx.font = getTerminalFontString(20, true);
         const modeTitle = sim.mode === 'WOPR_DIALOUT' ? 'WOPR // NORAD 311-555-2368' : sim.activeStory ? sim.activeStory.title : 'AEGIS-84 TELEMETRY CONSOLE';
         crtCtx.fillText(wrapLinesToWidth(crtCtx, modeTitle, safeW)[0] || modeTitle, ts.x, ts.y + 22);
         crtCtx.strokeStyle = 'rgba(77, 255, 94, 0.25)'; crtCtx.lineWidth = 1.5; crtCtx.beginPath(); crtCtx.moveTo(ts.x, ts.y + 34); crtCtx.lineTo(ts.x + safeW, ts.y + 34); crtCtx.stroke();
 
-        if (sim.typingState) {
+        if (sim.mode === 'MATRIX_RAIN' && sim.matrixRain && (sim.matrixRain.phase === 'RAIN' || sim.matrixRain.phase === 'TRACE_LOCK')) {
+          renderMatrixRainLayer(crtCtx, sim.matrixRain, ts, ts.w, now);
+        } else if (sim.typingState) {
           const typ = sim.typingState; let y = ts.y + 62; crtCtx.font = getTerminalFontString(22, true);
           for (let i = 0; i < typ.lines.length; i++) {
             const txt = i < typ.lineIdx ? typ.lines[i] : i === typ.lineIdx ? typ.lines[i].slice(0, typ.charIdx) : null;
@@ -2590,6 +2916,12 @@
           if (sim.powerOff) return;
           let lit = false, intensity = 1;
           if (sim.brownoutActive) { lit = led.id !== 'INTRUSION' && Math.random() > dp * 0.7; intensity = Math.max(0.22, 0.92 - dp * 0.62); }
+          else if (sim.mode === 'MATRIX_RAIN' && sim.matrixRain) {
+            const mrp = sim.matrixRain.phase;
+            if (led.id === 'POWER' || led.id === 'SYS_CHK' || led.id === 'CARRIER') lit = true;
+            else if (led.id === 'INTRUSION') lit = (mrp === 'INTRO_ALERT' || mrp === 'RAIN' || mrp === 'TRACE_LOCK') && (Math.floor(now / 150) % 2 === 0);
+            else if (led.id === 'DATA_LINK' || led.id === 'BUFFER') lit = Math.floor(now / 260 + idx) % 2 === 0;
+          }
           else if (evType === 'SOLAR') { if (led.id === 'POWER' || led.id === 'SYS_CHK') lit = true; else if (led.id === 'BUFFER') { lit = true; intensity = 0.65 + 0.35 * Math.sin(now * 0.012); } else if (led.id === 'UPLINK' || led.id === 'CARRIER') { lit = Math.sin(now * 0.019 + idx * 1.7) > -0.15; intensity = 0.45 + 0.55 * Math.random(); } else if (led.id !== 'INTRUSION') lit = ((Math.floor(now / 550) + idx) % 3) !== 0; }
           else if (evType === 'SEISMIC') { const rate = 180 - ev.intensity * 120; if (led.id === 'SYS_CHK') lit = true; else if (led.id === 'POWER') { lit = true; intensity = powerSagActive ? 0.32 : 1; } else if (led.id === 'BUFFER' || led.id === 'DATA_LINK') { lit = Math.floor(now / Math.max(55, rate)) % 2 === 0; intensity = 0.7 + 0.3 * ev.intensity; } else if (led.id !== 'INTRUSION') lit = ((Math.floor(now / 550) + idx) % 3) !== 0; }
           else if (evType === 'SEC-OPS') { if (led.id === 'SYS_CHK' || led.id === 'POWER') lit = true; else if (led.id === 'INTRUSION') lit = !ev.isolated && (Math.floor(now / 140) % 2 === 0); else if (led.id === 'DATA_LINK' || led.id === 'BUFFER') lit = !ev.isolated && (Math.floor(now / 110 + idx) % 2 === 0); else lit = ((Math.floor(now / 550) + idx) % 3) !== 0; }
