@@ -195,7 +195,7 @@
       background: #0b1116;
       border: 1px solid rgba(77, 255, 94, 0.5);
       border-radius: 8px;
-      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.95);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 95);
       overflow: hidden;
     }
 
@@ -294,10 +294,6 @@
       font-size: 11px;
       color: var(--phosphor-cyan);
       letter-spacing: 0.03em;
-    }
-
-    .zip-verify-label.error {
-      color: #ff8e82;
     }
 
     .zip-matches {
@@ -784,8 +780,7 @@
       }
 
       function migrateAndLoadTerminalState() {
-        let parsed = null;
-        let migratedFromLegacy = false;
+        let parsed = null, migratedFromLegacy = false;
         try { const raw = localStorage.getItem(TERMINAL_STORAGE_KEY); if (raw) parsed = JSON.parse(raw); } catch (_) {}
         if (!parsed) {
           try {
@@ -810,25 +805,18 @@
           games: normalizeGameConfigs(parsed && parsed.c64Games)
         };
         if (migratedFromLegacy) {
-          try {
-            localStorage.setItem(TERMINAL_STORAGE_KEY, JSON.stringify({ version: 1, calibration: state.cal, location: state.location, c64Games: state.games }));
-          } catch (_) {}
+          try { localStorage.setItem(TERMINAL_STORAGE_KEY, JSON.stringify({ version: 1, calibration: state.cal, location: state.location, c64Games: state.games })); } catch (_) {}
         }
         return state;
       }
 
       const initialState = migrateAndLoadTerminalState();
-      let cal = initialState.cal;
-      let locationConfig = initialState.location;
-      let gameConfigs = initialState.games;
-      let sfxEnabled = cal.sfxEnabled === true;
+      let cal = initialState.cal, locationConfig = initialState.location, gameConfigs = initialState.games, sfxEnabled = cal.sfxEnabled === true;
 
       function buildTerminalConfigPayload() {
         return { version: 1, calibration: structuredClone(cal), location: structuredClone(locationConfig), c64Games: structuredClone(gameConfigs) };
       }
-      function saveTerminalState() {
-        try { localStorage.setItem(TERMINAL_STORAGE_KEY, JSON.stringify(buildTerminalConfigPayload())); } catch (_) {}
-      }
+      function saveTerminalState() { try { localStorage.setItem(TERMINAL_STORAGE_KEY, JSON.stringify(buildTerminalConfigPayload())); } catch (_) {} }
       function saveCalibration() { saveTerminalState(); }
       function saveLocationConfig() { saveTerminalState(); }
 
@@ -842,8 +830,7 @@
 
       const bezelCtx = bezelCanvas.getContext('2d');
       const crtCtx = crtCanvas.getContext('2d');
-      const c64Canvas = document.createElement('canvas');
-      c64Canvas.width = 1920; c64Canvas.height = 1080;
+      const c64Canvas = document.createElement('canvas'); c64Canvas.width = 1920; c64Canvas.height = 1080;
       const c64Ctx = c64Canvas.getContext('2d');
       const rackCtx = rackCanvas.getContext('2d');
       const overlayCtx = overlayCanvas.getContext('2d');
@@ -872,10 +859,7 @@
         if (!gl) { crtWebGlCanvas.style.display = 'none'; crtCanvas.classList.add('fallback-visible'); return null; }
         let contextLost = false;
         crtWebGlCanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); contextLost = true; }, false);
-        crtWebGlCanvas.addEventListener('webglcontextrestored', () => {
-          contextLost = false;
-          if (cal.crtCurved === true) { crtWebGlCanvas.style.display = ''; crtCanvas.classList.remove('fallback-visible'); }
-        }, false);
+        crtWebGlCanvas.addEventListener('webglcontextrestored', () => { contextLost = false; if (cal.crtCurved === true) { crtWebGlCanvas.style.display = ''; crtCanvas.classList.remove('fallback-visible'); } }, false);
         const vsSource = `attribute vec2 aPos; varying vec2 vUv; void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
         const fsSource = `
           precision mediump float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uMin; uniform vec2 uMax; uniform float uCurvature; uniform float uCornerRadius;
@@ -965,16 +949,11 @@
       /* ---------------------------------------------------------
          Audio Polish (Gesture-Gated Context + Relay Clicks)
       --------------------------------------------------------- */
-      let audioCtx = null;
-      let userGestureSeen = false;
-
+      let audioCtx = null, userGestureSeen = false;
       function unlockAudioFromGesture() {
         userGestureSeen = true;
         try {
-          if (!audioCtx) {
-            const Ctx = window.AudioContext || window.webkitAudioContext;
-            if (Ctx) audioCtx = new Ctx();
-          }
+          if (!audioCtx) { const Ctx = window.AudioContext || window.webkitAudioContext; if (Ctx) audioCtx = new Ctx(); }
           if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
         } catch (_) {}
       }
@@ -986,39 +965,27 @@
         try {
           if (!audioCtx) { const Ctx = window.AudioContext || window.webkitAudioContext; if (Ctx) audioCtx = new Ctx(); }
           if (!audioCtx || audioCtx.state === 'suspended') return;
-          const now = audioCtx.currentTime;
-          const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+          const now = audioCtx.currentTime, osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
           osc.type = 'triangle';
           osc.frequency.setValueAtTime(freq, now);
           osc.frequency.exponentialRampToValueAtTime(Math.max(80, freq * 0.45), now + dur);
-          gain.gain.setValueAtTime(0.0001, now);
-          gain.gain.linearRampToValueAtTime(gainPeak, now + 0.008);
+          gain.gain.setValueAtTime(0.0001, now); gain.gain.linearRampToValueAtTime(gainPeak, now + 0.008);
           gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
           osc.connect(gain); gain.connect(audioCtx.destination);
           osc.start(now); osc.stop(now + dur + 0.01);
         } catch (_) {}
       }
-
-      function playRelayClick(isOn = true) {
-        if (!sfxEnabled || !userGestureSeen) return;
-        playBlipTone(isOn ? 1260 : 520, 0.022, 0.024);
-      }
-
+      function playRelayClick(isOn = true) { if (sfxEnabled && userGestureSeen) playBlipTone(isOn ? 1260 : 520, 0.022, 0.024); }
       function setSfxEnabled(nextVal, opts = {}) {
         const prevVal = !!sfxEnabled;
-        sfxEnabled = !!nextVal;
-        cal.sfxEnabled = sfxEnabled;
+        sfxEnabled = !!nextVal; cal.sfxEnabled = sfxEnabled;
         if (c64ActiveVideoEl) c64ActiveVideoEl.muted = !sfxEnabled;
         if (!opts.skipSave) saveCalibration();
-
-        if (!prevVal && sfxEnabled && !opts.silent && userGestureSeen) {
-          unlockAudioFromGesture();
-          setTimeout(() => playBlipTone(980, 0.065, 0.05), 35);
-        }
+        if (!prevVal && sfxEnabled && !opts.silent && userGestureSeen) { unlockAudioFromGesture(); setTimeout(() => playBlipTone(980, 0.065, 0.05), 35); }
       }
 
       /* ---------------------------------------------------------
-         Background Loader
+         Background Loader & CRT Path Geometry
       --------------------------------------------------------- */
       function tryLoadDefaultBg() {
         const candidates = ['./support/retro_terminal_bg.png', './retro_terminal_bg.png'];
@@ -1037,20 +1004,16 @@
         reader.onload = () => { bgImgEl.onload = () => { bgImgEl.classList.add('loaded'); renderProceduralBezel(); }; bgImgEl.src = String(reader.result || ''); };
         reader.readAsDataURL(file);
       }
-      document.getElementById('bg-file-input').addEventListener('change', (e) => { if (e.target.files && e.target.files[0]) applyCustomBgFile(e.target.files[0]); });
+      document.getElementById('bg-file-input').addEventListener('change', (e) => { if (e.target.files?.[0]) applyCustomBgFile(e.target.files[0]); });
       window.addEventListener('dragover', (e) => e.preventDefault());
       window.addEventListener('drop', (e) => {
         e.preventDefault();
-        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        const file = e.dataTransfer?.files?.[0];
         if (file && file.type.startsWith('image/')) applyCustomBgFile(file);
       });
 
-      /* ---------------------------------------------------------
-         CRT Path Geometry (Rounded Corner-Arc Barrel Path)
-      --------------------------------------------------------- */
       function buildBarrelCrtPath(ctx, quad = cal.crtQuad, arcs = cal.crtArcs, cornerInset = 0) {
-        const cx = (quad.tl.x + quad.tr.x + quad.br.x + quad.bl.x) * 0.25;
-        const cy = (quad.tl.y + quad.tr.y + quad.br.y + quad.bl.y) * 0.25;
+        const cx = (quad.tl.x + quad.tr.x + quad.br.x + quad.bl.x) * 0.25, cy = (quad.tl.y + quad.tr.y + quad.br.y + quad.bl.y) * 0.25;
         const insetPt = (pt) => {
           if (!cornerInset) return pt;
           const dx = cx - pt.x, dy = cy - pt.y, len = Math.hypot(dx, dy) || 1;
@@ -1059,10 +1022,8 @@
         const tl = insetPt(quad.tl), tr = insetPt(quad.tr), br = insetPt(quad.br), bl = insetPt(quad.bl);
         const tBow = Math.max(0, (arcs.top || 0) - cornerInset * 0.5), bBow = Math.max(0, (arcs.bottom || 0) - cornerInset * 0.5);
         const lBow = Math.max(0, (arcs.left || 0) - cornerInset * 0.5), rBow = Math.max(0, (arcs.right || 0) - cornerInset * 0.5);
-        const topMid = { x: (tl.x + tr.x) * 0.5, y: (tl.y + tr.y) * 0.5 - tBow };
-        const rightMid = { x: (tr.x + br.x) * 0.5 + rBow, y: (tr.y + br.y) * 0.5 };
-        const botMid = { x: (bl.x + br.x) * 0.5, y: (bl.y + br.y) * 0.5 + bBow };
-        const leftMid = { x: (tl.x + bl.x) * 0.5 - lBow, y: (tl.y + bl.y) * 0.5 };
+        const topMid = { x: (tl.x + tr.x) * 0.5, y: (tl.y + tr.y) * 0.5 - tBow }, rightMid = { x: (tr.x + br.x) * 0.5 + rBow, y: (tr.y + br.y) * 0.5 };
+        const botMid = { x: (bl.x + br.x) * 0.5, y: (bl.y + br.y) * 0.5 + bBow }, leftMid = { x: (tl.x + bl.x) * 0.5 - lBow, y: (tl.y + bl.y) * 0.5 };
         const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
         const rawRx = Number.isFinite(quad.rx) ? quad.rx : 38;
         const clampT = (a, b) => Math.min(0.28, Math.max(0.04, rawRx / Math.max(1, Math.hypot(b.x - a.x, b.y - a.y))));
@@ -1089,7 +1050,7 @@
       }
 
       /* ---------------------------------------------------------
-         Procedural Bezel Fallback
+         Full Procedural Bezel Fallback
       --------------------------------------------------------- */
       function roundRectPath(ctx, x, y, w, h, r) {
         const rad = Math.min(r, w / 2, h / 2);
@@ -1103,11 +1064,42 @@
         const bgGrad = bezelCtx.createLinearGradient(0, 0, 1920, 1080);
         bgGrad.addColorStop(0, '#13181e'); bgGrad.addColorStop(0.5, '#0d1115'); bgGrad.addColorStop(1, '#080a0d');
         bezelCtx.fillStyle = bgGrad; bezelCtx.fillRect(0, 0, 1920, 1080);
+        bezelCtx.fillStyle = '#262b30'; bezelCtx.strokeStyle = '#3a424a'; bezelCtx.lineWidth = 3;
+        roundRectPath(bezelCtx, 118, 128, 1022, 898, 36); bezelCtx.fill(); bezelCtx.stroke();
+        bezelCtx.fillStyle = '#181c20'; roundRectPath(bezelCtx, 152, 162, 954, 756, 28); bezelCtx.fill();
+        bezelCtx.fillStyle = '#8f9ba6'; bezelCtx.font = 'bold 14px "Courier New", monospace';
+        bezelCtx.fillText('DEC-VT84 // AEGIS TELEMETRY CONSOLE', 186, 969);
+        const mLed = cal.monitorPowerLed;
+        bezelCtx.fillStyle = '#0b0e11'; bezelCtx.beginPath(); bezelCtx.arc(mLed.x, mLed.y, mLed.r + 3, 0, Math.PI * 2); bezelCtx.fill();
+        bezelCtx.fillStyle = '#1c2127'; bezelCtx.strokeStyle = '#333b44'; bezelCtx.lineWidth = 3;
+        roundRectPath(bezelCtx, 1245, 136, 605, 840, 22); bezelCtx.fill(); bezelCtx.stroke();
+        const sc = cal.scope;
+        bezelCtx.fillStyle = '#101418'; bezelCtx.strokeStyle = '#48525c'; bezelCtx.lineWidth = 4;
+        bezelCtx.beginPath(); bezelCtx.arc(sc.cx, sc.cy, sc.r + 12, 0, Math.PI * 2); bezelCtx.fill(); bezelCtx.stroke();
+        bezelCtx.fillStyle = '#9aa7b2'; bezelCtx.font = 'bold 13px "Courier New", monospace'; bezelCtx.textAlign = 'center';
+        bezelCtx.fillText('SCOPE / PPI RADAR', sc.cx, sc.cy + sc.r + 30); bezelCtx.textAlign = 'left';
+        cal.leds.forEach((led) => {
+          bezelCtx.fillStyle = '#0c0f12'; bezelCtx.beginPath(); bezelCtx.arc(led.x, led.y, led.r + 2, 0, Math.PI * 2); bezelCtx.fill();
+          bezelCtx.fillStyle = '#a8b5c0'; bezelCtx.font = 'bold 12px "Courier New", monospace'; bezelCtx.fillText(led.label, led.x + 18, led.y + 4);
+        });
+        const gLed = cal.gpsLed;
+        bezelCtx.fillStyle = '#0c0f12'; bezelCtx.beginPath(); bezelCtx.arc(gLed.x, gLed.y, gLed.r + 2, 0, Math.PI * 2); bezelCtx.fill();
+        bezelCtx.fillStyle = '#a8b5c0'; bezelCtx.font = 'bold 12px "Courier New", monospace'; bezelCtx.fillText('GPS', gLed.x + 18, gLed.y + 4);
+        const clk = cal.clock;
+        bezelCtx.fillStyle = '#140808'; bezelCtx.strokeStyle = '#3c454e'; bezelCtx.lineWidth = 2;
+        roundRectPath(bezelCtx, clk.x - 8, clk.y - 6, clk.w + 16, clk.h + 12, 6); bezelCtx.fill(); bezelCtx.stroke();
+        bezelCtx.fillStyle = '#8f9ba6'; bezelCtx.font = 'bold 12px "Courier New", monospace'; bezelCtx.fillText('UTC / LOCAL TIME', clk.x - 8, clk.y - 14);
+        [cal.vuLeft, cal.vuRight].forEach((vu, idx) => {
+          bezelCtx.fillStyle = '#e7dec6'; bezelCtx.strokeStyle = '#3c454e'; bezelCtx.lineWidth = 2;
+          roundRectPath(bezelCtx, vu.cx - 62, vu.cy - 54, 124, 68, 6); bezelCtx.fill(); bezelCtx.stroke();
+          bezelCtx.fillStyle = '#2b261d'; bezelCtx.font = 'bold 11px "Courier New", monospace'; bezelCtx.textAlign = 'center';
+          bezelCtx.fillText(idx === 0 ? 'VU-A BUS' : 'VU-B SFX', vu.cx, vu.cy + 10);
+        });
         buildCrtEnvelopePath(bezelCtx); bezelCtx.fillStyle = '#040706'; bezelCtx.fill();
       }
 
       /* ---------------------------------------------------------
-         Location Resolver
+         Location Resolver & Permissions API Re-Check
       --------------------------------------------------------- */
       async function lookupZippopotamUs(zip) {
         const cleanZip = String(zip || '').trim();
@@ -1116,7 +1108,7 @@
           const res = await fetch(`https://api.zippopotam.us/us/${encodeURIComponent(cleanZip)}`, { cache: 'no-store' });
           if (!res.ok) return null;
           const data = await res.json();
-          const place = data && Array.isArray(data.places) && data.places[0];
+          const place = data?.places?.[0];
           if (!place) return null;
           const city = String(place['place name'] || '').toUpperCase(), state = String(place['state abbreviation'] || '').toUpperCase();
           const lat = Number(place.latitude), lon = Number(place.longitude);
@@ -1133,8 +1125,7 @@
         try {
           const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleanZip)}&count=1&language=en&format=json`, { cache: 'no-store' });
           if (res.ok) {
-            const data = await res.json();
-            const hit = data && Array.isArray(data.results) && data.results[0];
+            const hit = (await res.json())?.results?.[0];
             if (hit && typeof hit.latitude === 'number' && typeof hit.longitude === 'number') {
               return { lat: hit.latitude, lon: hit.longitude, label: `ZIP ${cleanZip}${hit.name ? ` // ${String(hit.name).toUpperCase()}` : ''}` };
             }
@@ -1247,9 +1238,7 @@
       function gameNameToUnderscore(name) { return String(name || '').trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_.-]/g, '_'); }
       function buildFilenameFromGameConfig(entry) { return `${gameNameToUnderscore(entry.name || 'GAME') || 'GAME'}.${entry.type === 'mp4' ? 'mp4' : 'png'}`; }
 
-      const sessionBlobUrls = new Map();
-      const c64ImageCache = {};
-      const verifyStatusCache = new Map();
+      const sessionBlobUrls = new Map(), c64ImageCache = {}, verifyStatusCache = new Map();
       let c64ActiveVideoEl = null, c64VideoReady = false;
       function gameVerifyKey(entry) { return `${String(entry.name || '').trim().toLowerCase()}|${entry.type === 'mp4' ? 'mp4' : 'png'}|${String(entry.url || '').trim()}`; }
 
@@ -1299,27 +1288,21 @@
         return new Promise((resolve) => {
           if (!url) return resolve(false);
           if (/^blob:/i.test(url)) return resolve(true);
-          const img = new Image();
-          let done = false;
+          const img = new Image(); let done = false;
           const finish = (ok) => { if (!done) { done = true; clearTimeout(timer); resolve(ok); } };
           const timer = setTimeout(() => finish(false), timeoutMs);
-          img.onload = () => finish(img.naturalWidth > 0);
-          img.onerror = () => finish(false);
-          img.src = url;
+          img.onload = () => finish(img.naturalWidth > 0); img.onerror = () => finish(false); img.src = url;
         });
       }
       function probeVideoUrl(url, timeoutMs = 3500) {
         return new Promise((resolve) => {
           if (!url) return resolve(false);
           if (/^blob:/i.test(url)) return resolve(true);
-          const v = document.createElement('video');
-          let done = false;
+          const v = document.createElement('video'); let done = false;
           const finish = (ok) => { if (!done) { done = true; clearTimeout(timer); v.removeAttribute('src'); v.load(); resolve(ok); } };
           const timer = setTimeout(() => finish(false), timeoutMs);
           v.preload = 'metadata'; v.muted = true;
-          v.onloadedmetadata = () => finish(true);
-          v.onerror = () => finish(false);
-          v.src = url;
+          v.onloadedmetadata = () => finish(true); v.onerror = () => finish(false); v.src = url;
         });
       }
       async function probeGameEntry(entry) {
@@ -1331,11 +1314,9 @@
         const sessionSrc = sessionBlobUrls.get(lowerFile) || sessionBlobUrls.get(lowerName) || '';
         const customUrl = String(entry.url || '').trim();
         const pngChain = buildPngFallbackChain(cleanName, customUrl, sessionSrc).filter((u) => u !== C64_NO_GAME_PNG);
-
         if (type === 'mp4') {
           const mp4Candidate = sessionSrc || customUrl || `${C64_GAMES_DIR}${filename}`;
-          const mp4Ok = await probeVideoUrl(mp4Candidate);
-          if (mp4Ok) return { cls: 'ok', text: 'MP4 OK' };
+          if (await probeVideoUrl(mp4Candidate)) return { cls: 'ok', text: 'MP4 OK' };
           for (const p of pngChain) { if (await probeImageUrl(p)) return { cls: 'fallback', text: 'PNG FB' }; }
           return { cls: 'missing', text: 'NO GAME' };
         }
@@ -1366,7 +1347,7 @@
         }
         const vid = c64ActiveVideoEl;
         vid.oncanplay = null; vid.onplaying = null;
-        vid.onerror = () => { c64VideoReady = false; if (sim.mode === 'C64_BASIC' && sim.c64State && sim.c64State.game && sim.c64State.game.kind === 'mp4') sim.c64State.game.videoFailed = true; };
+        vid.onerror = () => { c64VideoReady = false; if (sim.mode === 'C64_BASIC' && sim.c64State?.game?.kind === 'mp4') sim.c64State.game.videoFailed = true; };
         const markReady = () => { if (vid.readyState >= 2) c64VideoReady = true; };
         vid.oncanplay = markReady; vid.onplaying = markReady;
         vid.loop = !!shouldLoop; vid.muted = !sfxEnabled; vid.src = srcUrl;
@@ -1380,7 +1361,7 @@
       }
 
       /* ---------------------------------------------------------
-         Simulation State, Telemetry Pool & Resilient Fallbacks
+         Simulation State, Pools & Resilient Fallbacks
       --------------------------------------------------------- */
       const sim = {
         mode: 'AEGIS_84', modeStartedAt: performance.now(), modeDurationMs: randomBetweenMs(3 * 60 * 1000, 9 * 60 * 1000),
@@ -1391,6 +1372,48 @@
         wxWrapLogged: false, wxWrapLine: '', logLines: [], nextLineAt: 0, typingState: null, c64State: null,
         vuLevelL: 0.28, vuLevelR: 0.34, ledStates: { UPLINK: true, SYS_CHK: true, DATA_LINK: true, BUFFER: false, INTRUSION: false, CARRIER: true, POWER: true }
       };
+
+      const PWR_DRAIN_VARIANTS = [
+        ['GRID SAG DETECTED // MAIN FEED 114.2V -> 105.6V', 'UPS ENGAGED // BATTERY RESERVE AT 88%', 'BUS VOLTAGE DROPPING // RESERVE 69%', 'INVERTER LOAD HIGH // RESERVE 46%', 'CRITICAL LOW VOLTAGE // RESERVE 21%', 'RESERVE AT 04% // COLLAPSING CRT DEFLECTION'],
+        ['SUBSTATION BROWNOUT // LINE FREQUENCY DRIFT 59.4 HZ', 'AUXILIARY RAIL SAG // RESERVE AT 84%', 'HEAVY FLICKER ON BUS-01 // RESERVE 63%', 'TRANSFORMER TAP LIMIT // RESERVE 41%', 'SEVERE UNDER-VOLT // RESERVE 18%', 'BROWNOUT TRIP IMMINENT // DEFLECTION PINCH']
+      ];
+      const SCENE_CLOCK_CODES = {
+        SOLAR: ['FLAR', 'KP-7', 'XRAY', 'CME-'], SEISMIC: ['SEIS', 'SWAV', 'RUPT', 'M7.0'], 'SEC-OPS': ['INTR', 'OPSC', 'TRCE', 'LOCK'],
+        'DEEP-SP': ['1420', 'PULS', 'DEEP', 'SNR-'], ORBIT: ['TLE-', 'AOS-', 'ORBT', 'LEO-'], 'WOW-RF': ['6EQU', '1420', 'WOW!', 'DRFT'],
+        'ORBIT-AOS': ['AOS-', 'DOPP', 'NO-V', 'BCN-'], 'WX-SQUALL': ['SQLL', 'BARO', 'SHAR', 'GUST'], 'RF-JAM': ['JAM-', 'NOTH', 'AGC!', 'HASH'],
+        CHRONO: ['CLK-', 'STR1', 'HLDV', 'SYNC'], 'TAPE-ECC': ['ECC-', 'PARI', 'REMP', 'CRC-'], NWS_BUCKHALL: ['DBZ-', 'WX-S', 'KLWX', 'GUST'],
+        AIRSPACE_RADAR: ['TCAS', 'BOGY', 'RADR', 'IFF-'], MATRIX_RAIN: ['MTRX', 'RAIN', 'GLY-', 'CODE'], WOPR_DIALOUT: ['300B', 'WOPR', 'CHSS', 'ATDT'],
+        C64_BASIC: ['C64 ', 'VIC2', 'KERN', 'LOAD'], RETRO_OS: ['DOS5', 'PROS', 'SHLL', 'BOOT'], GRID_PWR: ['LO-V', 'SAG-', 'UPS-', 'TRIP'],
+        TAPE_VAULT: ['REEL', 'DEC1', 'CRC!', 'TAPE'], HAM_DX: ['7074', '1407', 'CQDX', 'GRAY'], PACKET_NODE: ['AX25', 'DIGI', '1200', 'BBS-'],
+        VECTOR_SCOPE: ['LISS', 'XY-8', 'PHAS', 'VECT'], TELETEXT_MAG: ['P101', 'CEFX', 'MAG8', 'TVTX'], DEMOSCENE_PLASMA: ['COPR', 'PLSM', 'RSTR', 'DEMO'],
+        SUB_SONAR: ['SONR', 'PING', 'HYDR', 'BRNG'], RANGE_HOLD: ['T-00', 'HOLD', 'GO-N', 'RNG-']
+      };
+      const MATRIX_ACT_BANKS = {
+        act1: [['IDS ALERT // UNAUTHORIZED INJECTION ON UART-0', 'WAKE UP, NEO...', 'FOLLOW THE WHITE RABBIT.']],
+        act3: ['TRACE LOCKED // ISOLATING INJECTION NODE'],
+        act4: [['COUNTERMEASURE LOCKED // ROUTE SEVERED', 'INTRUSION NEUTRALIZED — RESUMING AEGIS-84']]
+      };
+      const MATRIX_WORDS = ['NEO', 'TRINITY', 'MORPHEUS', 'SMITH', 'AEGIS', 'RABBIT', 'ZION', '010101'];
+      const MATRIX_NUMERIC_DROPS = ['303', '1999', '1420', '84', '7F000001'];
+
+      function createMatrixDrop(cIdx, charset, h) {
+        const isNumeric = Math.random() < 0.12;
+        const word = !isNumeric && Math.random() < 0.14 ? MATRIX_WORDS[Math.floor(Math.random() * MATRIX_WORDS.length)] : null;
+        const numStr = isNumeric ? MATRIX_NUMERIC_DROPS[Math.floor(Math.random() * MATRIX_NUMERIC_DROPS.length)] : null;
+        const chars = Array.from({ length: 32 }, () => charset[Math.floor(Math.random() * charset.length)]);
+        const tag = word || numStr; if (tag) for (let i = 0; i < tag.length; i++) chars[i] = tag[i];
+        return { colIdx: cIdx, y: -Math.random() * h, speed: 95 + Math.random() * 190, len: 8 + Math.floor(Math.random() * 18), tickAt: 0, chars, word, numStr, glintRow: Math.floor(Math.random() * 16), glintColor: Math.random() < 0.5 ? '#5ce8ff' : '#ffbe3b' };
+      }
+      function initMatrixRain() {
+        const ts = cal.textSafe, colW = 20, cols = Math.max(12, Math.ceil(ts.w / colW));
+        const charset = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789Z:・.=*+-<>';
+        return { colW, charset, drops: Array.from({ length: cols }, (_, cIdx) => createMatrixDrop(cIdx, charset, ts.h)), catMirror: { active: false, anchorCol: 0, span: 2, until: 0, nextAt: performance.now() + 5000 }, dialGhost: { text: '', until: 0, nextAt: performance.now() + 4500 } };
+      }
+      function initAmberRainFinale() {
+        const ts = cal.textSafe, colW = 22, cols = Math.max(10, Math.ceil(ts.w / colW));
+        const charset = '0123456789ABCDEF:+-/*VOLT';
+        return { colW, charset, drops: Array.from({ length: cols }, (_, cIdx) => ({ colIdx: cIdx, y: -Math.random() * ts.h, speed: 120 + Math.random() * 170, len: 6 + Math.floor(Math.random() * 12), tickAt: 0, chars: Array.from({ length: 24 }, () => charset[Math.floor(Math.random() * charset.length)]) })) };
+      }
 
       const AEGIS_TELEMETRY_LINES = [
         'BUS-01 NOMINAL // {{VOLT_120}}V RMS // FREQ {{FREQ_60}} HZ', 'LINK-A RELAY LOCKED [RSSI {{RSSI_DBM}} dBm]',
@@ -1448,20 +1471,49 @@
         return jitterTelemetryLine(chosen);
       }
 
+      const ANOMALY_SCENARIOS = [
+        { tag: 'SOLAR', color: '#ffbe3b', lines: ['NOAA SWPC ALERT: X1.8 FLARE IMPULSIVE PEAK'] },
+        { tag: 'SEISMIC', color: '#ff8844', lines: ['CRUSTAL STRAIN SENSOR SPIKE ON ARRAY-03'] },
+        { tag: 'SEC-OPS', color: '#ff5544', lines: ['CISA/IDS CANARY: UNUSUAL SYN SCAN ON PORT 23'] },
+        { tag: 'DEEP-SP', color: '#5ce8ff', lines: ['RADIO TELESCOPE: NARROWBAND 1420 MHZ SPIKE'] },
+        { tag: 'ORBIT', color: '#7dffb3', lines: ['NORAD TLE UPDATE: LOW-EARTH OBJECT PASS'] },
+        { tag: 'WOW-RF', color: '#5ce8ff', lines: ['NARROWBAND 1420.4 MHZ SPIKE // PATTERN 6EQUJ5'] },
+        { tag: 'ORBIT-AOS', color: '#7dffb3', lines: ['AOS OVER NORTHERN VIRGINIA // BEACON LOCKED'] },
+        { tag: 'WX-SQUALL', color: '#ffbe3b', lines: ['BUCKHALL BAROMETER DROP // -4.8 hPa/HR'] },
+        { tag: 'RF-JAM', color: '#ff5544', lines: ['HARMONIC INTERFERENCE ON UHF/VHF BUS'] },
+        { tag: 'CHRONO', color: '#ffbe3b', lines: ['STRATUM-1 DRIFT OFFSET // +412 US SKEW'] },
+        { tag: 'TAPE-ECC', color: '#4dff5e', lines: ['CORRECTABLE PARITY BURST ON BLOCK READ'] }
+      ];
+      const TELETEXT_PAGES = [
+        { page: 'P101', title: 'CEFAX-84 // MAIN INDEX', rows: ['102  BUCKHALL WEATHER & RADAR', '204  HF IONOSPHERE & DX', '309  ORBITAL PASSES', '412  TAPE VAULT STATUS'] },
+        { page: 'P204', title: 'CEFAX-84 // IONOSPHERE', rows: ['SOLAR FLUX: 148 SFU', 'K-INDEX: 2.3 (QUIET)', 'MUF ESTIMATE: 24.6 MHZ'] }
+      ];
+
       function nowStamp() { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`; }
       function pushLog(text, color = '#4dff5e', tag = 'SYS') { sim.logLines.push({ ts: nowStamp(), tag, text, color }); if (sim.logLines.length > 44) sim.logLines.shift(); }
-      function formatAgeMin(tsMs) { if (!tsMs) return 'NO CACHE'; return `${Math.max(0, Math.round((Date.now() - tsMs) / 60000))}m`; }
+      function formatAgeMin(tsMs) { return tsMs ? `${Math.max(0, Math.round((Date.now() - tsMs) / 60000))}m` : 'NO CACHE'; }
+      function pickSceneClockCode(key, evType) { const pool = SCENE_CLOCK_CODES[evType || key]; return pool?.[Math.floor(Math.random() * pool.length)] || null; }
+      function triggerCrtPowerOn(durationMs = 950) { sim.powerOff = false; sim.powerOnAnim = { active: true, start: performance.now(), duration: durationMs }; playBlipTone(860, 0.08, 0.045); }
 
-      const liveRadar = { host: '', framePath: '', fetchedAt: 0, lastKey: '', status: 'IDLE', lastFallbackLogAt: 0, tiles: new Map(), frames: [], frameIdx: 0, lastStepAt: 0, composite: document.createElement('canvas') };
-      liveRadar.composite.width = 256; liveRadar.composite.height = 256;
-      const radarCompCtx = liveRadar.composite.getContext('2d');
-
-      function latLonToTile(lat, lon, z) {
-        const n = Math.pow(2, z), latRad = (lat * Math.PI) / 180, x = ((lon + 180) / 360) * n;
-        const y = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
-        return { x, y, tx: Math.floor(x), ty: Math.floor(y), fx: x - Math.floor(x), fy: y - Math.floor(y) };
+      const liveRadar = { host: '', framePath: '', fetchedAt: 0, lastKey: '', status: 'IDLE', lastFallbackLogAt: 0, tiles: new Map(), frames: [], frameIdx: 0, lastStepAt: 0 };
+      function formatRadarFrameStamp(unixSec, nowMs = Date.now()) {
+        if (!unixSec) return 'LIVE';
+        const d = new Date(unixSec * 1000), h24 = d.getHours(), ap = h24 >= 12 ? 'PM' : 'AM', h12 = h24 % 12 || 12, mm = String(d.getMinutes()).padStart(2, '0'), age = Math.max(0, Math.round((nowMs / 1000 - unixSec) / 60));
+        return age === 0 ? `${h12}:${mm} ${ap} NOW` : `${h12}:${mm} ${ap} -${age}m`;
       }
-
+      function drawRadarFrameTimestamp(ctx, sc, entry) {
+        if (!entry?.time) return;
+        const label = formatRadarFrameStamp(entry.time);
+        ctx.save(); ctx.font = 'bold 11px "Courier New", monospace';
+        const boxW = Math.ceil(ctx.measureText(label).width + 12), boxH = 18, bx = Math.round(sc.cx - boxW * 0.5), by = Math.round(sc.cy + sc.clipR - boxH - 12);
+        ctx.fillStyle = 'rgba(4, 12, 7, 0.78)'; ctx.fillRect(bx, by, boxW, boxH);
+        ctx.strokeStyle = 'rgba(77, 255, 94, 0.55)'; ctx.strokeRect(bx, by, boxW, boxH);
+        ctx.fillStyle = '#9effab'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, sc.cx, by + boxH * 0.5 + 0.5); ctx.restore();
+      }
+      function latLonToTile(lat, lon, z) {
+        const n = Math.pow(2, z), latRad = (lat * Math.PI) / 180, x = ((lon + 180) / 360) * n, y = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+        return { tx: Math.floor(x), ty: Math.floor(y), fx: x - Math.floor(x), fy: y - Math.floor(y) };
+      }
       async function pollLiveRadarTiles(force = false) {
         const now = Date.now();
         if (!Number.isFinite(locationConfig.lat) || !Number.isFinite(locationConfig.lon)) { liveRadar.status = 'FALLBACK'; return; }
@@ -1469,60 +1521,53 @@
         try {
           const res = await fetch('https://api.rainviewer.com/public/weather-maps.json', { cache: 'no-store' });
           if (!res.ok) throw new Error('manifest');
-          const data = await res.json();
-          const past = data && data.radar && Array.isArray(data.radar.past) ? data.radar.past : [];
-          const recentFrames = past.slice(-12), latest = recentFrames[recentFrames.length - 1];
-          if (!data.host || !latest || !latest.path) throw new Error('empty');
+          const data = await res.json(), past = data?.radar?.past || [], recent = past.slice(-12), latest = recent[recent.length - 1];
+          if (!data?.host || !latest?.path) throw new Error('empty');
           const z = 7, { tx, ty, fx, fy } = latLonToTile(locationConfig.lat, locationConfig.lon, z);
-          const frameKey = `${recentFrames.map((f) => f.path).join(',')}/${z}/${tx}/${ty}`;
+          const frameKey = `${recent.map((f) => f.path).join(',')}/${z}/${tx}/${ty}`;
           if (!force && frameKey === liveRadar.lastKey && liveRadar.status === 'READY' && liveRadar.frames.length) { liveRadar.fetchedAt = now; return; }
           liveRadar.host = data.host; liveRadar.framePath = latest.path; liveRadar.lastKey = frameKey; liveRadar.fetchedAt = now;
-          const offsets = [-1, 0, 1], builtFrames = [];
-          for (const frameItem of recentFrames) {
-            const frameCanvas = document.createElement('canvas'); frameCanvas.width = 256; frameCanvas.height = 256; const fCtx = frameCanvas.getContext('2d'); let loadedTiles = 0;
+          const offsets = [-1, 0, 1], built = [];
+          for (const item of recent) {
+            const c = document.createElement('canvas'); c.width = 256; c.height = 256; const fCtx = c.getContext('2d'); let loaded = 0;
             await Promise.all(offsets.flatMap((dx) => offsets.map((dy) => {
-              const url = `${data.host}${frameItem.path}/256/${z}/${tx + dx}/${ty + dy}/2/1_1.png`;
+              const url = `${data.host}${item.path}/256/${z}/${tx + dx}/${ty + dy}/2/1_1.png`;
               return new Promise((resolve) => {
                 const cached = liveRadar.tiles.get(url);
-                if (cached && cached.complete && cached.naturalWidth > 0) { loadedTiles++; return resolve(); }
-                const img = new Image(); img.onload = () => { liveRadar.tiles.set(url, img); loadedTiles++; resolve(); }; img.onerror = () => resolve(); img.src = url;
+                if (cached?.complete && cached.naturalWidth > 0) { loaded++; return resolve(); }
+                const img = new Image(); img.onload = () => { liveRadar.tiles.set(url, img); loaded++; resolve(); }; img.onerror = () => resolve(); img.src = url;
               });
             })));
-            if (loadedTiles === 0) continue;
-            const centerShiftX = 128 - fx * 256, centerShiftY = 128 - fy * 256;
+            if (!loaded) continue;
+            const sx = 128 - fx * 256, sy = 128 - fy * 256;
             offsets.forEach((dx) => offsets.forEach((dy) => {
-              const url = `${data.host}${frameItem.path}/256/${z}/${tx + dx}/${ty + dy}/2/1_1.png`;
-              const img = liveRadar.tiles.get(url);
-              if (img && img.complete && img.naturalWidth > 0) fCtx.drawImage(img, centerShiftX + dx * 256, centerShiftY + dy * 256, 256, 256);
+              const img = liveRadar.tiles.get(`${data.host}${item.path}/256/${z}/${tx + dx}/${ty + dy}/2/1_1.png`);
+              if (img?.complete && img.naturalWidth > 0) fCtx.drawImage(img, sx + dx * 256, sy + dy * 256, 256, 256);
             }));
             fCtx.save(); fCtx.globalCompositeOperation = 'source-atop'; fCtx.fillStyle = 'rgba(77, 255, 94, 0.24)'; fCtx.fillRect(0, 0, 256, 256); fCtx.restore();
-            builtFrames.push({ canvas: frameCanvas, time: frameItem.time || 0, path: frameItem.path });
+            built.push({ canvas: c, time: item.time || 0 });
           }
-          if (!builtFrames.length) throw new Error('no-frames');
-          liveRadar.frames = builtFrames; liveRadar.frameIdx = 0; liveRadar.lastStepAt = now; liveRadar.status = 'READY';
+          if (!built.length) throw new Error('no-frames');
+          liveRadar.frames = built; liveRadar.frameIdx = 0; liveRadar.lastStepAt = now; liveRadar.status = 'READY';
         } catch (_) {
           liveRadar.status = liveRadar.frames.length ? 'CACHED' : 'FALLBACK';
           if (now - liveRadar.lastFallbackLogAt > 120000) {
             liveRadar.lastFallbackLogAt = now;
-            pushLog(`RADAR FEED UNAVAILABLE // ${liveRadar.frames.length ? `CACHED SNAPSHOT (${formatAgeMin(liveRadar.fetchedAt)})` : 'SYNTHETIC CELLS'}`, '#ffbe3b', 'WX');
+            pushLog(`RADAR FEED UNAVAILABLE // ${liveRadar.frames.length ? `CACHED (${formatAgeMin(liveRadar.fetchedAt)})` : 'SYNTHETIC'}`, '#ffbe3b', 'WX');
           }
         }
       }
-      setInterval(() => pollLiveRadarTiles(false), 10 * 60 * 1000);
+      setInterval(() => { if (!document.hidden) pollLiveRadarTiles(false); }, 10 * 60 * 1000);
 
       function buildStormCellsFromWeather(gustKt, pressureHpa, code) {
-        const severe = code >= 95 || gustKt >= 24 || pressureHpa < 1004, count = severe ? 6 : 4, cells = [];
-        for (let i = 0; i < count; i++) {
-          const angleDeg = (i * 62 + Math.floor(Math.random() * 28)) % 360, dbz = severe ? 42 + ((i * 9) % 24) : 24 + ((i * 7) % 18);
-          cells.push({ id: `CELL-${i + 1}`, angleRad: (angleDeg * Math.PI) / 180, angleDeg, distRatio: 0.22 + ((i * 19 + 11) % 60) / 100, radiusPx: 12 + (dbz / 66) * 24, dbz });
-        }
-        return cells;
+        const severe = code >= 95 || gustKt >= 24 || pressureHpa < 1004, count = severe ? 6 : 4;
+        return Array.from({ length: count }, (_, i) => ({ id: `CELL-${i + 1}`, dbz: severe ? 42 + ((i * 9) % 24) : 24 + ((i * 7) % 18) }));
       }
       function buildLiveWxTitle(wx) {
-        const cond = wx?.condition || 'CLEAR/FAIR', temp = Number.isFinite(wx?.tempF) ? `${wx.tempF}°F` : '--°F', gust = Number.isFinite(wx?.gustKt) ? `${wx.gustKt}KT` : '--KT', baro = Number.isFinite(wx?.pressureHpa) ? `${wx.pressureHpa} hPa` : '---- hPa';
-        return `WX RADAR // ${cond} · ${temp} · ${gust} · ${baro}`;
+        return `WX RADAR // ${wx?.condition || 'CLEAR/FAIR'} · ${Number.isFinite(wx?.tempF) ? `${wx.tempF}°F` : '--°F'} · ${Number.isFinite(wx?.gustKt) ? `${wx.gustKt}KT` : '--KT'} · ${Number.isFinite(wx?.pressureHpa) ? `${wx.pressureHpa} hPa` : '---- hPa'}`;
       }
 
+      let locationPollInFlight = null;
       async function pollWeatherForActiveLocation(opts = {}) {
         if (locationPollInFlight && !opts.forceGps) return locationPollInFlight;
         const run = (async () => {
@@ -1532,11 +1577,9 @@
             pollLiveRadarTiles(false); return null;
           }
           try {
-            const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,wind_gusts_10m,surface_pressure,weather_code&temperature_unit=fahrenheit&wind_speed_unit=kn`;
-            const res = await fetch(url, { cache: 'no-store' });
+            const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,wind_gusts_10m,surface_pressure,weather_code&temperature_unit=fahrenheit&wind_speed_unit=kn`, { cache: 'no-store' });
             if (!res.ok) throw new Error('wx');
-            const cur = (await res.json()).current || {};
-            const tempF = Math.round(cur.temperature_2m ?? 44), gustKt = Math.round(cur.wind_gusts_10m ?? 14), pressureHpa = Math.round(cur.surface_pressure ?? 1016), code = Number(cur.weather_code ?? 1);
+            const cur = (await res.json()).current || {}, tempF = Math.round(cur.temperature_2m ?? 44), gustKt = Math.round(cur.wind_gusts_10m ?? 14), pressureHpa = Math.round(cur.surface_pressure ?? 1016), code = Number(cur.weather_code ?? 1);
             sim.liveWx = { tempF, gustKt, pressureHpa, weatherCode: code, condition: code >= 95 ? 'THUNDERSTORM' : code >= 61 ? 'PRECIPITATION' : code >= 3 ? 'OVERCAST' : 'CLEAR/FAIR', stormCells: buildStormCellsFromWeather(gustKt, pressureHpa, code) };
             if (sim.mode === 'NWS_BUCKHALL' && sim.activeStory) sim.activeStory.title = buildLiveWxTitle(sim.liveWx);
             pollLiveRadarTiles(opts.forceRadar === true);
@@ -1550,37 +1593,16 @@
         try { return await run; } finally { if (locationPollInFlight === run) locationPollInFlight = null; }
       }
 
-      function generateFallbackFlights() {
-        return [
-          { callsign: 'UAL1482', alt: '34000', hdg: '048', bogey: false },
-          { callsign: 'DAL2091', alt: '28500', hdg: '215', bogey: false },
-          { callsign: 'AAL774',  alt: '16200', hdg: '112', bogey: false },
-          { callsign: 'PAT44',   alt: '08400', hdg: '334', bogey: false },
-          { callsign: 'BOGEY-7', alt: '22100', hdg: '296', bogey: true }
-        ];
-      }
-
       let lastAirFallbackLogAt = 0;
       async function pollOverheadAirspace() {
-        if (!Number.isFinite(locationConfig.lat) || !Number.isFinite(locationConfig.lon)) { if (!sim.liveFlights.length) sim.liveFlights = generateFallbackFlights(); return; }
+        if (!Number.isFinite(locationConfig.lat) || !Number.isFinite(locationConfig.lon)) return;
         try {
           const lamin = (locationConfig.lat - 0.40).toFixed(2), lamax = (locationConfig.lat + 0.40).toFixed(2), lomin = (locationConfig.lon - 0.55).toFixed(2), lomax = (locationConfig.lon + 0.55).toFixed(2);
           const res = await fetch(`https://opensky-network.org/api/states/all?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`, { cache: 'no-store' });
           if (!res.ok) throw new Error('opensky');
           const states = Array.isArray((await res.json()).states) ? (await res.json()).states : [];
-          if (states.length) {
-            sim.liveFlights = states.slice(0, 8).map((st, i) => ({
-              callsign: String(st[1] || `AC-${i + 1}`).trim() || `AC-${i + 1}`,
-              alt: String(st[7] ? Math.round(st[7] * 3.28084) : 14000),
-              hdg: st[10] ? String(Math.round(st[10])).padStart(3, '0') : '090',
-              bogey: !st[1] || String(st[1]).trim() === ''
-            }));
-            sim.flightCacheUpdatedAt = Date.now();
-          } else if (!sim.liveFlights.length) {
-            sim.liveFlights = generateFallbackFlights();
-          }
+          if (states.length) { sim.liveFlights = states.slice(0, 8); sim.flightCacheUpdatedAt = Date.now(); }
         } catch (_) {
-          if (!sim.liveFlights.length) sim.liveFlights = generateFallbackFlights();
           const now = Date.now();
           if (now - lastAirFallbackLogAt > 120000) {
             lastAirFallbackLogAt = now;
@@ -1597,19 +1619,18 @@
           pollWeatherForActiveLocation({ forceGps: true, forceRadar: true })
             .then((loc) => pollOverheadAirspace().then(() => loc))
             .then((loc) => {
-              if (loc && loc.status === 'LOCKED') pushLog(`GPS LOCK ACQUIRED // ${loc.label}`, '#5ce8ff', 'GPS');
-              else if (loc && loc.status === 'FALLBACK_ZIP') pushLog(`GPS TIMEOUT // USING ${loc.label}`, '#ff4433', 'GPS');
+              if (loc?.status === 'LOCKED') pushLog(`GPS LOCK ACQUIRED // ${loc.label}`, '#5ce8ff', 'GPS');
+              else if (loc?.status === 'FALLBACK_ZIP') pushLog(`GPS TIMEOUT // USING ${loc.label}`, '#ff4433', 'GPS');
             })
             .catch(() => {});
         }, 250);
       }
-
       function setupGeolocationPermissionListener() {
-        if (!navigator.permissions || !navigator.permissions.query) return;
+        if (!navigator.permissions?.query) return;
         navigator.permissions.query({ name: 'geolocation' }).then((permStatus) => {
-          const handleChange = () => { if (permStatus.state === 'granted' && locationConfig.gpsEnabled && locationConfig.status !== 'LOCKED') triggerPermissionGrantRecheck(); };
-          permStatus.onchange = handleChange;
-          if (typeof permStatus.addEventListener === 'function') permStatus.addEventListener('change', handleChange);
+          const onChange = () => { if (permStatus.state === 'granted' && locationConfig.gpsEnabled && locationConfig.status !== 'LOCKED') triggerPermissionGrantRecheck(); };
+          permStatus.onchange = onChange;
+          if (typeof permStatus.addEventListener === 'function') permStatus.addEventListener('change', onChange);
         }).catch(() => {});
       }
       setupGeolocationPermissionListener();
@@ -1618,38 +1639,122 @@
       setInterval(() => { if (!document.hidden) pollOverheadAirspace(); }, 45 * 1000);
 
       /* ---------------------------------------------------------
-         Scene State & Simulation
+         Full Scene Rotation & Simulation
       --------------------------------------------------------- */
+      const NEW_SCENES = ['TAPE_VAULT', 'HAM_DX', 'PACKET_NODE', 'VECTOR_SCOPE', 'TELETEXT_MAG', 'DEMOSCENE_PLASMA', 'SUB_SONAR', 'RANGE_HOLD'];
       function setMode(newMode, opts = {}) {
         if (newMode !== 'C64_BASIC') stopC64Video();
+        const wasOff = sim.powerOff;
         sim.mode = newMode; sim.modeStartedAt = performance.now();
         sim.typingState = null; sim.c64State = null; sim.anomalyEvent = null; sim.matrixRain = null; sim.amberRain = null; sim.coldBootQueue = null;
         sim.brownoutActive = false; sim.drainProgress = 0; sim.collapsePhase = 'NONE';
-        if (newMode === 'NWS_BUCKHALL') {
-          sim.activeStory = { title: buildLiveWxTitle(sim.liveWx) };
-          pollLiveRadarTiles(false);
-        } else if (newMode === 'AIRSPACE_RADAR') {
-          sim.activeStory = { title: 'AIRSPACE // LOCAL CORRIDOR SWEEP' };
-          if (!sim.liveFlights.length) sim.liveFlights = generateFallbackFlights();
+        sim.ledStates.INTRUSION = false; sim.ledStates.BUFFER = false;
+
+        if (newMode === 'GRID_PWR') {
+          sim.powerOff = false; sim.brownoutActive = true; sim.modeDurationMs = 60000; sim.logLines = [];
+          const steps = PWR_DRAIN_VARIANTS[Math.floor(Math.random() * PWR_DRAIN_VARIANTS.length)];
+          const amberRainFinale = Math.random() < 0.18;
+          sim.collapseDurations = { ...COLLAPSE_VARIANTS.CROSS_FLARE.durations };
+          sim.activeStory = { title: amberRainFinale ? 'LOW VOLTAGE // AMBER RAIN TRIP' : 'LOW VOLTAGE // MODERATE SAG', steps, stepIdx: 0, lastStepAt: performance.now(), stepIntervalMs: 1450, collapseStarted: false, flickerProfile: 'MODERATE', scopeFlatline: true, flatlineThreshold: 0.5, blipTint: amberRainFinale ? 'AMBER' : 'GREEN', clockCode: pickSceneClockCode('GRID_PWR', null), phaseOffset: Math.random() * 1000 };
+          if (amberRainFinale) sim.amberRain = initAmberRainFinale();
+          pushLog(steps[0], '#ffbe3b', 'PWR');
+        } else if (newMode === 'MATRIX_RAIN') {
+          if (wasOff) triggerCrtPowerOn(950);
+          sim.modeDurationMs = randomBetweenMs(28000, 90000); sim.logLines = []; sim.ledStates.INTRUSION = true;
+          sim.activeStory = { title: 'IDS // WHITE-RABBIT STREAM', clockCode: pickSceneClockCode('MATRIX_RAIN', null) };
+          sim.matrixRain = { ...initMatrixRain(), phase: 'INTRO_ALERT', phaseStartedAt: performance.now(), lockBanner: MATRIX_ACT_BANKS.act3[0] };
+          MATRIX_ACT_BANKS.act1[0].forEach((ln, i) => pushLog(ln, i === 0 ? '#ff5544' : '#4dff5e', 'MTRX'));
+        } else if (newMode === 'WOPR_DIALOUT') {
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 180000; sim.logLines = [];
+          sim.activeStory = { title: 'WOPR // NORAD 311-555-2368', clockCode: pickSceneClockCode('WOPR_DIALOUT', null) };
+          sim.typingState = { lines: ['ATDT 311-555-2368', 'SHALL WE PLAY A GAME?', 'A STRANGE GAME. THE ONLY WINNING MOVE IS NOT TO PLAY.'], lineIdx: 0, charIdx: 0, charTimer: 0, charDelay: 52, pauseUntil: 0, holdAtEndMs: 7500, finishedAt: null };
         } else if (newMode === 'C64_BASIC') {
-          sim.activeStory = { title: 'CBM-64 BRIDGE' };
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 120000;
+          sim.activeStory = { title: 'CBM-64 BRIDGE', clockCode: pickSceneClockCode('C64_BASIC', null) };
           const cfg = opts.directGameConfig || (gameConfigs[0] || DEFAULT_GAME_CONFIGS[0]);
           const game = createRuntimeGameFromConfig(cfg);
           sim.c64State = { phase: 'PRE_BLIP', game, lines: ['HANDSHAKING SERIAL BRIDGE -> CBM-64 BUS', 'TRIGGERING VIC-II VIDEO BLIP...'], lineIdx: 0, charIdx: 0, charTimer: 0, phaseUntil: performance.now() + 2200, loadLines: [`LOAD "${game.loadName}",8,1`, 'LOADING', 'RUN'], loadLineIdx: 0, loadCharIdx: 0, loadCharTimer: 0, loadPauseUntil: 0, loadingEndsAt: 0, gameEndsAt: 0 };
+        } else if (newMode === 'NWS_BUCKHALL') {
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
+          sim.activeStory = { title: buildLiveWxTitle(sim.liveWx), clockCode: pickSceneClockCode('NWS_BUCKHALL', null) };
+          pollLiveRadarTiles(false);
+        } else if (newMode === 'AIRSPACE_RADAR') {
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
+          sim.activeStory = { title: 'AIRSPACE // LOCAL CORRIDOR SWEEP', clockCode: pickSceneClockCode('AIRSPACE_RADAR', null) };
+        } else if (newMode === 'ANOMALY') {
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
+          const sc = opts.forcedTag ? (ANOMALY_SCENARIOS.find((s) => s.tag === opts.forcedTag) || ANOMALY_SCENARIOS[0]) : ANOMALY_SCENARIOS[Math.floor(Math.random() * ANOMALY_SCENARIOS.length)];
+          sim.anomalyEvent = { type: sc.tag, clockCode: pickSceneClockCode(sc.tag, sc.tag), wrapUpAt: performance.now() + sim.modeDurationMs - 3800 };
+          sim.activeStory = { title: `${sc.tag} EVENT`, clockCode: sim.anomalyEvent.clockCode };
+          sim.ledStates.INTRUSION = sc.tag === 'SEC-OPS';
+          sc.lines.forEach((ln) => pushLog(ln, sc.color, sc.tag));
+        } else if (newMode === 'TAPE_VAULT') {
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 36000; sim.logLines = []; sim.ledStates.BUFFER = true;
+          sim.activeStory = { title: 'TAPE VAULT // REEL-TO-REEL ARCHIVE', clockCode: pickSceneClockCode('TAPE_VAULT', null) };
+          pushLog('TRANSPORT: PLAY // REEL-01 MOUNTED (38.1 CM/S)', '#5ce8ff', 'TAPE');
+        } else if (newMode === 'VECTOR_SCOPE') {
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 28000;
+          sim.activeStory = { title: 'VECTOR SCOPE // LISS-84 HARMONIC', clockCode: pickSceneClockCode('VECTOR_SCOPE', null), phase: 0 };
+        } else if (newMode === 'TELETEXT_MAG') {
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 34000;
+          sim.activeStory = { title: 'TELETEXT // CEFAX-84 BROADCAST', clockCode: pickSceneClockCode('TELETEXT_MAG', null), pageIdx: 0, nextPageAt: performance.now() + 5500 };
+        } else if (newMode === 'DEMOSCENE_PLASMA') {
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 24000;
+          sim.activeStory = { title: 'DEMOSCENE // COPPER BARS & SCROLL', clockCode: pickSceneClockCode('DEMOSCENE_PLASMA', null), scrollX: 0 };
         } else {
-          sim.activeStory = null; sim.logLines = []; pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
+          if (wasOff) triggerCrtPowerOn(950); sim.activeStory = null; sim.modeDurationMs = randomBetweenMs(3 * 60 * 1000, 9 * 60 * 1000); sim.logLines = [];
+          pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
         }
+        if (!opts.silent && newMode !== 'ANOMALY' && newMode !== 'MATRIX_RAIN') playBlipTone(620, 0.05, 0.03);
       }
       setMode('AEGIS_84', { silent: true });
 
       function getColdBootProgress(now) { return sim.collapsePhase === 'COLD_BOOT' ? Math.max(0, Math.min(1, (now - sim.collapseTimer) / COLD_BOOT_DURATION_MS)) : null; }
 
       function stepSimulation(now, dtSec) {
-        if (sim.powerOff) { sim.vuLevelL *= 0.9; sim.vuLevelR *= 0.9; return; }
-        if (now >= sim.nextLineAt) {
-          sim.nextLineAt = now + 1300 + Math.random() * 700;
-          if (sim.mode === 'AEGIS_84') pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
+        if (sim.mode === 'GRID_PWR' && sim.activeStory && !sim.activeStory.collapseStarted) {
+          const st = sim.activeStory;
+          if (now - st.lastStepAt >= st.stepIntervalMs && st.stepIdx < st.steps.length - 1) {
+            st.stepIdx++; st.lastStepAt = now; sim.drainProgress = st.stepIdx / (st.steps.length - 1);
+            pushLog(st.steps[st.stepIdx], '#ff8833', 'PWR');
+          }
+          if (sim.amberRain && sim.drainProgress >= 0.65) {
+            sim.amberRain.drops.forEach((d) => { d.y += d.speed * dtSec; if (d.y - d.len * 20 > cal.textSafe.h) d.y = -120; });
+          }
+          if (st.stepIdx >= st.steps.length - 1 && now - st.lastStepAt >= 1800) {
+            st.collapseStarted = true; sim.drainProgress = 1; sim.collapsePhase = 'HORIZ_LINE'; sim.collapseTimer = now;
+          }
         }
+        if (sim.collapsePhase !== 'NONE') {
+          const el = now - sim.collapseTimer, cd = sim.collapseDurations;
+          if (sim.collapsePhase === 'HORIZ_LINE' && el > cd.horiz) { sim.collapsePhase = 'DOT_SHRINK'; sim.collapseTimer = now; }
+          else if (sim.collapsePhase === 'DOT_SHRINK' && el > cd.dotShrink) { sim.collapsePhase = 'DOT_BLIP'; sim.collapseTimer = now; playBlipTone(980, 0.11, 0.055); }
+          else if (sim.collapsePhase === 'DOT_BLIP' && el > cd.dotBlip) { sim.collapsePhase = 'BLACKOUT'; sim.collapseTimer = now; sim.powerOff = true; sim.brownoutActive = false; sim.amberRain = null; }
+          else if (sim.collapsePhase === 'BLACKOUT' && el > 2400) {
+            sim.collapsePhase = 'COLD_BOOT'; sim.collapseTimer = now; sim.powerOff = false; sim.amberRain = null; triggerCrtPowerOn(950); sim.logLines = [];
+            sim.coldBootQueue = COLD_BOOT_LINES.slice(1).map((item, i) => ({ ...item, at: now + COLD_BOOT_STEP_MS * (i + 1) }));
+            pushLog(COLD_BOOT_LINES[0].text, COLD_BOOT_LINES[0].color, COLD_BOOT_LINES[0].tag);
+          } else if (sim.collapsePhase === 'COLD_BOOT') {
+            while (sim.coldBootQueue?.length && now >= sim.coldBootQueue[0].at) { const next = sim.coldBootQueue.shift(); pushLog(next.text, next.color, next.tag); }
+            if (el > COLD_BOOT_DURATION_MS) { sim.collapsePhase = 'NONE'; sim.coldBootQueue = null; setMode('AEGIS_84', { silent: true }); return; }
+          }
+        }
+        if (sim.powerOff) { sim.vuLevelL *= 0.9; sim.vuLevelR *= 0.9; return; }
+
+        if (sim.mode === 'MATRIX_RAIN' && sim.matrixRain) {
+          const mr = sim.matrixRain, elapsed = now - mr.phaseStartedAt, remaining = (sim.modeStartedAt + sim.modeDurationMs) - now;
+          if (mr.phase === 'INTRO_ALERT' && elapsed >= 4800) { mr.phase = 'RAIN'; mr.phaseStartedAt = now; }
+          else if (mr.phase === 'RAIN' && remaining <= 6500) { mr.phase = 'TRACE_LOCK'; mr.phaseStartedAt = now; pushLog(mr.lockBanner, '#5ce8ff', 'MTRX'); }
+          if (mr.phase === 'RAIN' || mr.phase === 'TRACE_LOCK') {
+            const speedScale = mr.phase === 'TRACE_LOCK' ? 0.35 : 1.0;
+            mr.drops.forEach((d) => { d.y += d.speed * speedScale * dtSec; if (d.y - d.len * 22 > cal.textSafe.h) d.y = -180; });
+          }
+        }
+        if (sim.anomalyEvent?.type === 'SEC-OPS' && now >= sim.anomalyEvent.wrapUpAt) sim.ledStates.INTRUSION = false;
+        if (sim.mode === 'TELETEXT_MAG' && sim.activeStory && now >= sim.activeStory.nextPageAt) { sim.activeStory.pageIdx = (sim.activeStory.pageIdx + 1) % TELETEXT_PAGES.length; sim.activeStory.nextPageAt = now + 5500; }
+        if (sim.mode === 'DEMOSCENE_PLASMA' && sim.activeStory) sim.activeStory.scrollX += 110 * dtSec;
+        if (sim.mode === 'VECTOR_SCOPE' && sim.activeStory) sim.activeStory.phase += 1.4 * dtSec;
+
         if (sim.mode === 'C64_BASIC' && sim.c64State) {
           const c64 = sim.c64State;
           if (c64.phase === 'PRE_BLIP' && now >= c64.phaseUntil) { c64.phase = 'BASIC'; c64.loadPauseUntil = now + 600; }
@@ -1671,18 +1776,39 @@
             if (now >= c64.loadingEndsAt || mp4Ended) { stopC64Video(); c64.phase = 'GAME'; c64.gameEndsAt = now + C64_GAME_DURATION_MS; }
           } else if (c64.phase === 'GAME' && now >= c64.gameEndsAt) setMode('AEGIS_84', { silent: true });
         }
+
+        if (sim.typingState) {
+          const ts = sim.typingState;
+          if (ts.lineIdx < ts.lines.length) {
+            if (now >= ts.pauseUntil) { ts.charTimer += dtSec * 1000; if (ts.charTimer >= ts.charDelay) { ts.charTimer = 0; ts.charIdx++; if (ts.charIdx >= ts.lines[ts.lineIdx].length) { ts.lineIdx++; ts.charIdx = 0; ts.pauseUntil = now + 420; } } }
+          } else { if (!ts.finishedAt) ts.finishedAt = now; if (now - ts.finishedAt >= ts.holdAtEndMs) { setMode('AEGIS_84', { silent: true }); return; } }
+        }
+
+        if (sim.collapsePhase === 'NONE' && !sim.coldBootQueue && now >= sim.nextLineAt) {
+          sim.nextLineAt = now + 1300 + Math.random() * 700;
+          if (sim.mode === 'AEGIS_84') pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
+        }
+
         sim.radarSweepRad = ((now * 0.065) % 360) * Math.PI / 180;
         if (liveRadar.frames.length > 1 && now - liveRadar.lastStepAt >= Math.max(500, Math.round(15000 / liveRadar.frames.length))) {
           liveRadar.lastStepAt = now; liveRadar.frameIdx = (liveRadar.frameIdx + 1) % liveRadar.frames.length;
         }
-        const targetL = 0.28 + 0.42 * Math.abs(Math.sin(now * 0.0028));
-        const targetR = sfxEnabled ? 0.30 + 0.40 * Math.abs(Math.cos(now * 0.0021)) : 0;
+        const bootP = getColdBootProgress(now), pwrScale = bootP !== null ? Math.max(0.15, bootP) : (sim.brownoutActive ? Math.max(0.15, 1 - sim.drainProgress * 0.75) : 1);
+        const targetL = (0.28 + 0.42 * Math.abs(Math.sin(now * 0.0028))) * pwrScale;
+        const targetR = sfxEnabled ? (0.30 + 0.40 * Math.abs(Math.cos(now * 0.0021))) * pwrScale : 0;
         sim.vuLevelL += (targetL - sim.vuLevelL) * Math.min(1, dtSec * 6);
         sim.vuLevelR += (targetR - sim.vuLevelR) * Math.min(1, dtSec * 6);
+
+        if (sim.collapsePhase === 'NONE' && !sim.coldBootQueue && now - sim.modeStartedAt >= sim.modeDurationMs && !sim.typingState && !sim.c64State) {
+          if (sim.mode === 'AEGIS_84') {
+            const pool = ['NWS_BUCKHALL', 'AIRSPACE_RADAR', 'MATRIX_RAIN', 'ANOMALY', 'WOPR_DIALOUT', 'C64_BASIC', 'GRID_PWR', ...NEW_SCENES];
+            setMode(pool[Math.floor(Math.random() * pool.length)], { silent: true });
+          } else setMode('AEGIS_84', { silent: true });
+        }
       }
 
       /* ---------------------------------------------------------
-         Rendering
+         CRT & C64 Rendering
       --------------------------------------------------------- */
       function getTerminalFontString(sizePx, bold = false) { return `${bold ? 'bold ' : ''}${sizePx}px ${cal.terminalFont === 'VT_TERM' ? '"Consolas", "Lucida Console", monospace' : '"Courier New", Courier, monospace'}`; }
       function drawProminentCrtScanlines(ctx, x, y, w, h) {
@@ -1700,59 +1826,177 @@
       }
       function renderCrtScreen(now) {
         crtCtx.clearRect(0, 0, 1920, 1080); crtCtx.save(); buildBarrelCrtPath(crtCtx, cal.crtQuad, cal.crtArcs, 0); crtCtx.clip();
+        if (sim.powerOff) { crtCtx.restore(); applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds); return; }
+
+        if (sim.collapsePhase !== 'NONE' && sim.collapsePhase !== 'COLD_BOOT') {
+          const quad = cal.crtQuad, cx = (quad.tl.x + quad.tr.x + quad.br.x + quad.bl.x) * 0.25, cy = (quad.tl.y + quad.tr.y + quad.br.y + quad.bl.y) * 0.25;
+          const w = Math.max(1, Math.max(quad.tr.x, quad.br.x) - Math.min(quad.tl.x, quad.bl.x));
+          const p = Math.min(1, (now - sim.collapseTimer) / 1300);
+          crtCtx.save(); crtCtx.globalCompositeOperation = 'lighter';
+          if (sim.collapsePhase === 'HORIZ_LINE') { crtCtx.fillStyle = '#ffffff'; crtCtx.fillRect(cx - w * 0.5, cy - 3, w, 6); }
+          else { const r = Math.max(2, (1 - p) * 24); crtCtx.fillStyle = '#eafff0'; crtCtx.beginPath(); crtCtx.arc(cx, cy, r, 0, Math.PI * 2); crtCtx.fill(); }
+          crtCtx.restore(); crtCtx.restore(); applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds); return;
+        }
+
         if (sim.mode === 'C64_BASIC' && sim.c64State) {
           c64Ctx.clearRect(0, 0, 1920, 1080); c64Ctx.save(); buildCrtEnvelopePath(c64Ctx, cal.crtQuad, cal.crtArcs, 2); c64Ctx.clip();
           const c64 = sim.c64State, r43 = compute4by3RectInsideCrt();
           if (c64.phase === 'PRE_BLIP') { c64Ctx.fillStyle = '#4dff5e'; c64Ctx.font = getTerminalFontString(21, false); c64.lines.forEach((l, i) => c64Ctx.fillText(l, r43.x + 28, r43.y + 64 + i * 38)); }
           else if (c64.phase === 'BASIC') { if (c64BootAsset.loaded) c64Ctx.drawImage(c64BootAsset.img, r43.x, r43.y, r43.w, r43.h); else { c64Ctx.fillStyle = '#3e31a2'; c64Ctx.fillRect(r43.x, r43.y, r43.w, r43.h); } const a = getC64TextAnchor(r43); c64.loadLines.slice(0, c64.loadLineIdx + 1).forEach((l, i) => drawC64CharsetLine(c64Ctx, l, a.x, a.y + i * a.step, 2.2, C64_INK_COLOR)); }
           else if (c64.phase === 'LOADING' && c64ActiveVideoEl && c64VideoReady) c64Ctx.drawImage(c64ActiveVideoEl, r43.x, r43.y, r43.w, r43.h);
-          else { const e = c64ImageCache[c64.game.imgFile] || c64ImageCache[C64_NO_GAME_PNG]; if (e && e.loaded) c64Ctx.drawImage(e.img, r43.x, r43.y, r43.w, r43.h); }
+          else { const e = c64ImageCache[c64.game.imgFile] || c64ImageCache[C64_NO_GAME_PNG]; if (e?.loaded) c64Ctx.drawImage(e.img, r43.x, r43.y, r43.w, r43.h); }
           drawProminentCrtScanlines(c64Ctx, 130, 150, 990, 770); c64Ctx.restore(); crtCtx.restore(); applyCrtOutput(c64Canvas, compute4by3RectInsideCrt().bounds); return;
         }
-        const ts = cal.textSafe;
-        crtCtx.fillStyle = '#4dff5e'; crtCtx.font = getTerminalFontString(20, true);
-        crtCtx.fillText(sim.activeStory?.title || 'AEGIS-84 TELEMETRY CONSOLE', ts.x, ts.y + 22);
-        crtCtx.font = getTerminalFontString(19, false);
-        const lineH = 27, maxVis = Math.floor((ts.h - 48) / lineH);
-        sim.logLines.slice(-maxVis).forEach((e, idx) => { crtCtx.fillStyle = e.color || '#4dff5e'; crtCtx.fillText(`[${e.ts}] ${e.text}`, ts.x, ts.y + 58 + idx * lineH); });
+
+        const ts = cal.textSafe, bootP = getColdBootProgress(now);
+        crtCtx.fillStyle = bootP !== null ? '#5ce8ff' : (sim.brownoutActive ? '#ffbe3b' : '#4dff5e');
+        crtCtx.font = getTerminalFontString(20, true);
+        crtCtx.fillText(bootP !== null ? 'COLD BOOT // SUBSYSTEM SELF-TEST' : (sim.activeStory?.title || 'AEGIS-84 TELEMETRY CONSOLE'), ts.x, ts.y + 22);
+
+        if (sim.mode === 'MATRIX_RAIN' && sim.matrixRain && (sim.matrixRain.phase === 'RAIN' || sim.matrixRain.phase === 'TRACE_LOCK')) {
+          const mr = sim.matrixRain, topY = ts.y + 44, colW = mr.colW || 20;
+          crtCtx.save(); crtCtx.beginPath(); crtCtx.rect(ts.x, topY, ts.w, ts.h - 44); crtCtx.clip();
+          crtCtx.font = getTerminalFontString(19, true);
+          mr.drops.forEach((d, cIdx) => {
+            const x = ts.x + cIdx * colW, headRow = Math.floor(d.y / 22);
+            for (let k = 0; k < d.len; k++) {
+              const r = headRow - k, y = topY + r * 22;
+              if (y < topY - 22 || y > ts.y + ts.h + 22) continue;
+              crtCtx.fillStyle = k === 0 ? '#eafff0' : `rgba(77, 255, 94, ${Math.max(0.08, 1 - k / d.len).toFixed(2)})`;
+              crtCtx.fillText(d.chars[(Math.abs(r) + d.colIdx) % d.chars.length], x, y);
+            }
+          });
+          crtCtx.restore();
+        } else if (sim.mode === 'VECTOR_SCOPE' && sim.activeStory) {
+          const cx = ts.x + ts.w * 0.5, cy = ts.y + 56 + (ts.h - 56) * 0.5, rad = Math.min(ts.w, ts.h - 70) * 0.36, ph = sim.activeStory.phase || 0;
+          crtCtx.strokeStyle = '#5ce8ff'; crtCtx.lineWidth = 2.4; crtCtx.beginPath();
+          for (let t = 0; t <= Math.PI * 2 + 0.05; t += 0.03) { const x = cx + Math.sin(3 * t + ph) * rad, y = cy + Math.sin(4 * t) * rad; if (t === 0) crtCtx.moveTo(x, y); else crtCtx.lineTo(x, y); }
+          crtCtx.stroke();
+        } else if (sim.mode === 'TELETEXT_MAG' && sim.activeStory) {
+          const pg = TELETEXT_PAGES[(sim.activeStory.pageIdx || 0) % TELETEXT_PAGES.length];
+          crtCtx.fillStyle = '#ffbe3b'; crtCtx.font = getTerminalFontString(22, true); crtCtx.fillText(`${pg.page} ${pg.title}`, ts.x, ts.y + 76);
+          crtCtx.fillStyle = '#4dff5e'; pg.rows.forEach((r, i) => crtCtx.fillText(r, ts.x + 16, ts.y + 135 + i * 48));
+        } else if (sim.mode === 'DEMOSCENE_PLASMA' && sim.activeStory) {
+          for (let b = 0; b < 14; b++) { crtCtx.fillStyle = b % 2 ? 'rgba(92,232,255,0.4)' : 'rgba(77,255,94,0.4)'; crtCtx.fillRect(ts.x, ts.y + 64 + ((b * 46 + now * 0.08) % (ts.h - 90)), ts.w, 16); }
+        } else if (sim.typingState) {
+          const typ = sim.typingState; crtCtx.font = getTerminalFontString(22, true);
+          for (let i = 0; i <= Math.min(typ.lineIdx, typ.lines.length - 1); i++) {
+            const txt = i < typ.lineIdx ? typ.lines[i] : typ.lines[i].slice(0, typ.charIdx);
+            crtCtx.fillStyle = '#4dff5e'; crtCtx.fillText(txt, ts.x, ts.y + 66 + i * 38);
+          }
+        } else {
+          crtCtx.font = getTerminalFontString(19, false);
+          const lineH = 27, maxVis = Math.floor((ts.h - 48) / lineH);
+          sim.logLines.slice(-maxVis).forEach((e, idx) => { crtCtx.fillStyle = e.color || '#4dff5e'; crtCtx.fillText(`[${e.ts}] ${e.text}`, ts.x, ts.y + 58 + idx * lineH); });
+        }
         drawProminentCrtScanlines(crtCtx, 130, 150, 990, 770); crtCtx.restore(); applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds);
       }
 
+      /* ---------------------------------------------------------
+         Rack Instruments (Multi-Level LEDs, Intrusion Gate & Clock)
+      --------------------------------------------------------- */
       function drawRealisticLed(ctx, cx, cy, r, rgbString, intensity = 1) {
         const [red, green, blue] = String(rgbString || '77, 255, 94').split(',').map((v) => Number(v.trim()) || 0), k = Math.max(0.08, Math.min(1.2, intensity));
         ctx.save();
-        const halo = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, r * 2.8); halo.addColorStop(0, `rgba(${red}, ${green}, ${blue}, ${(0.42 * k).toFixed(3)})`); halo.addColorStop(1, `rgba(${red}, ${green}, ${blue}, 0)`);
+        const halo = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, r * 2.8);
+        halo.addColorStop(0, `rgba(${red}, ${green}, ${blue}, ${(0.42 * k).toFixed(3)})`);
+        halo.addColorStop(1, `rgba(${red}, ${green}, ${blue}, 0)`);
         ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, r * 2.8, 0, Math.PI * 2); ctx.fill();
         const core = ctx.createRadialGradient(cx - r * 0.22, cy - r * 0.22, r * 0.08, cx, cy, r);
-        core.addColorStop(0, `rgba(255, 255, 242, ${(0.96 * Math.min(1, k)).toFixed(3)})`); core.addColorStop(0.38, `rgba(${red}, ${green}, ${blue}, ${(0.98 * Math.min(1, k)).toFixed(3)})`); core.addColorStop(1, `rgba(${Math.round(red * 0.45)}, ${Math.round(green * 0.45)}, ${Math.round(blue * 0.45)}, 0.92)`);
-        ctx.fillStyle = core; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        core.addColorStop(0, `rgba(255, 255, 242, ${(0.96 * Math.min(1, k)).toFixed(3)})`);
+        core.addColorStop(0.38, `rgba(${red}, ${green}, ${blue}, ${(0.98 * Math.min(1, k)).toFixed(3)})`);
+        core.addColorStop(1, `rgba(${Math.round(red * 0.45)}, ${Math.round(green * 0.45)}, ${Math.round(blue * 0.45)}, 0.92)`);
+        ctx.fillStyle = core; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+
+      const SEGMENT_GLYPHS = {
+        '0':[1,1,1,1,1,1,0],'1':[0,1,1,0,0,0,0],'2':[1,1,0,1,1,0,1],'3':[1,1,1,1,0,0,1],'4':[0,1,1,0,0,1,1],'5':[1,0,1,1,0,1,1],'6':[1,0,1,1,1,1,1],'7':[1,1,1,0,0,0,0],
+        '8':[1,1,1,1,1,1,1],'9':[1,1,1,1,0,1,1],'A':[1,1,1,0,1,1,1],'B':[0,0,1,1,1,1,1],'C':[1,0,0,1,1,1,0],'D':[0,1,1,1,1,0,1],'E':[1,0,0,1,1,1,1],'F':[1,0,0,0,1,1,1],
+        'G':[1,0,1,1,1,1,0],'H':[0,1,1,0,1,1,1],'I':[0,0,1,0,0,0,0],'K':[1,0,1,0,1,1,1],'L':[0,0,0,1,1,1,0],'M':[1,0,1,0,1,0,1],'N':[0,0,1,0,1,0,1],'O':[0,0,1,1,1,0,1],
+        'P':[1,1,0,0,1,1,1],'R':[0,0,0,0,1,0,1],'S':[1,0,1,1,0,1,1],'T':[0,0,0,1,1,1,1],'U':[0,1,1,1,1,1,0],'V':[0,0,1,1,1,0,0],'W':[0,1,0,1,0,1,0],'X':[0,1,1,0,1,1,1],
+        '-':[0,0,0,0,0,0,1],'!':[0,0,1,0,0,1,0],' ':[0,0,0,0,0,0,0]
+      };
+      function drawSevenSegDigit(ctx, ch, x, y, w, h, litColor, unlitColor) {
+        const mask = SEGMENT_GLYPHS[ch ? String(ch).toUpperCase() : ' '] || [0,0,0,0,0,0,0], t = Math.max(3, Math.min(w * 0.19, h * 0.125)), hh = h * 0.5, ins = t * 0.45;
+        const segs = [[[x+ins,y],[x+w-ins,y],[x+w-ins-t*0.6,y+t],[x+ins+t*0.6,y+t]],[[x+w-t,y+ins+t*0.4],[x+w,y+ins],[x+w,y+hh-ins*0.5],[x+w-t,y+hh-ins]],[[x+w-t,y+hh+ins],[x+w,y+hh+ins*0.5],[x+w,y+h-ins],[x+w-t,y+h-ins-t*0.4]],[[x+ins+t*0.6,y+h-t],[x+w-ins-t*0.6,y+h-t],[x+w-ins,y+h],[x+ins,y+h]],[[x,y+hh+ins*0.5],[x+t,y+hh+ins],[x+t,y+h-ins-t*0.4],[x,y+h-ins]],[[x,y+ins],[x+t,y+ins+t*0.4],[x+t,y+hh-ins],[x,y+hh-ins*0.5]],[[x+ins+t*0.45,y+hh-t*0.5],[x+w-ins-t*0.45,y+hh-t*0.5],[x+w-ins-t*0.2,y+hh],[x+w-ins-t*0.45,y+hh+t*0.5],[x+ins+t*0.45,y+hh+t*0.5],[x+ins+t*0.2,y+hh]]];
+        for (let s = 0; s < 7; s++) { ctx.beginPath(); ctx.moveTo(segs[s][0][0], segs[s][0][1]); for (let p = 1; p < segs[s].length; p++) ctx.lineTo(segs[s][p][0], segs[s][p][1]); ctx.closePath(); ctx.fillStyle = mask[s] ? litColor : unlitColor; ctx.fill(); }
       }
 
       function renderRackInstruments(now) {
         rackCtx.clearRect(0, 0, 1920, 1080);
-        const mLed = cal.monitorPowerLed; if (mLed) drawRealisticLed(rackCtx, mLed.x, mLed.y, mLed.r, mLed.color, 0.85);
-        cal.leds.forEach((led, idx) => { if (led.id === 'POWER' || led.id === 'SYS_CHK' || ((Math.floor(now / 550) + idx) % 3 !== 0)) drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 0.9); });
-        if (cal.gpsLed) drawRealisticLed(rackCtx, cal.gpsLed.x, cal.gpsLed.y, cal.gpsLed.r, locationConfig.status === 'LOCKED' ? '77, 255, 94' : '255, 190, 59', 0.85);
+        if (sim.powerOff) return;
+        const bootP = getColdBootProgress(now);
+        const brownoutFactor = sim.brownoutActive ? Math.max(0.18, 1 - (sim.drainProgress || 0) * 0.65) : 1;
+
+        if (cal.monitorPowerLed) {
+          const m = cal.monitorPowerLed;
+          drawRealisticLed(rackCtx, m.x, m.y, m.r, sim.brownoutActive ? '255, 184, 56' : m.color, 0.85 * brownoutFactor);
+        }
+
+        const chaseIdx = bootP !== null ? Math.floor(bootP * cal.leds.length * 1.45) : -1;
+        cal.leds.forEach((led, idx) => {
+          if (led.id === 'INTRUSION') {
+            if (bootP === null && !sim.brownoutActive && sim.ledStates.INTRUSION && (Math.floor(now / 160) % 2 === 0)) {
+              drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 1.0);
+            }
+            return;
+          }
+          if (bootP !== null) {
+            if (led.id === 'POWER' && bootP > 0.05) { drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 0.95); return; }
+            if (bootP >= 0.72) { drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 0.75 + (bootP - 0.72) * 0.8); return; }
+            if (idx === chaseIdx % cal.leds.length || idx === (chaseIdx - 1 + cal.leds.length) % cal.leds.length) drawRealisticLed(rackCtx, led.x, led.y, led.r, '255, 190, 59', 0.95);
+            return;
+          }
+          const lit = led.id === 'POWER' || led.id === 'SYS_CHK' || ((Math.floor(now / 550) + idx) % 3 !== 0) || (led.id === 'BUFFER' && sim.ledStates.BUFFER);
+          if (lit) drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 0.9 * brownoutFactor);
+        });
+
+        if (cal.gpsLed) {
+          const g = cal.gpsLed;
+          drawRealisticLed(rackCtx, g.x, g.y, g.r, sim.brownoutActive ? '255, 190, 59' : (locationConfig.status === 'LOCKED' ? '77, 255, 94' : '255, 190, 59'), 0.85 * brownoutFactor);
+        }
+
         const sc = cal.scope, clipR = Math.max(20, sc.clipR || sc.r || 126);
         rackCtx.save(); rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR, 0, Math.PI * 2); rackCtx.clip();
         if (sim.mode === 'NWS_BUCKHALL' && liveRadar.frames.length) {
           const entry = liveRadar.frames[liveRadar.frameIdx % liveRadar.frames.length];
           if (entry?.canvas) rackCtx.drawImage(entry.canvas, sc.cx - clipR, sc.cy - clipR, clipR * 2, clipR * 2);
+          if (cal.radarTimestampEnabled !== false && entry) drawRadarFrameTimestamp(rackCtx, { ...sc, clipR }, entry);
         } else {
-          rackCtx.strokeStyle = '#4dff5e'; rackCtx.lineWidth = 2.2; rackCtx.beginPath();
+          rackCtx.strokeStyle = sim.brownoutActive ? '#ffbe3b' : '#4dff5e'; rackCtx.lineWidth = 2.2; rackCtx.beginPath();
           for (let x = -clipR; x <= clipR; x += 4) { const norm = x / clipR, y = Math.sin(norm * Math.PI * 4 + now * 0.008) * 34 * Math.cos(norm * Math.PI * 0.5); if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y); }
           rackCtx.stroke();
         }
         rackCtx.restore();
+
+        const clk = cal.clock;
+        if (clk) {
+          const activeCode = sim.anomalyEvent?.clockCode || sim.activeStory?.clockCode || null;
+          const useClock = !activeCode || sim.mode === 'AEGIS_84' || bootP !== null && bootP >= 0.85;
+          const d = new Date(), text = useClock ? `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}` : String(activeCode).padEnd(4, ' ').slice(0, 4);
+          const litRgb = useClock ? 'rgb(255, 59, 48)' : 'rgb(77, 255, 94)', unlitRgb = 'rgba(130, 22, 22, 0.30)';
+          rackCtx.save(); rackCtx.translate(clk.x + clk.w * 0.5, clk.y + clk.h * 0.5); rackCtx.transform(1, 0, clk.slant || -0.18, 1, 0, 0);
+          rackCtx.fillStyle = '#140404'; rackCtx.fillRect(-clk.w * 0.5, -clk.h * 0.5, clk.w, clk.h);
+          const padX = 7, padY = 6, digitH = clk.h - padY * 2, colonW = 14, pairGap = 5, slotW = (clk.w - padX * 2 - colonW - pairGap * 2) / 4;
+          let cxPos = -clk.w * 0.5 + padX;
+          [{ k:'d',c:text[0],g:pairGap },{ k:'d',c:text[1],g:2 },{ k:'c',g:2 },{ k:'d',c:text[2],g:pairGap },{ k:'d',c:text[3],g:0 }].forEach((it) => {
+            if (it.k === 'c') { rackCtx.fillStyle = useClock && Math.floor(now / 500) % 2 === 0 ? litRgb : unlitRgb; rackCtx.beginPath(); rackCtx.arc(cxPos + colonW * 0.5, -clk.h * 0.5 + padY + digitH * 0.32, 2.3, 0, Math.PI * 2); rackCtx.arc(cxPos + colonW * 0.5, -clk.h * 0.5 + padY + digitH * 0.68, 2.3, 0, Math.PI * 2); rackCtx.fill(); cxPos += colonW + it.g; }
+            else { drawSevenSegDigit(rackCtx, it.c, cxPos, -clk.h * 0.5 + padY, slotW * 0.88, digitH, litRgb, unlitRgb); cxPos += slotW + it.g; }
+          });
+          rackCtx.restore();
+        }
+
         [{ vu: cal.vuLeft, lvl: sim.vuLevelL }, { vu: cal.vuRight, lvl: sfxEnabled ? sim.vuLevelR : 0 }].forEach(({ vu, lvl }) => {
           if (!vu) return;
           const ang = -Math.PI * 0.76 + Math.max(0, Math.min(1, lvl)) * (Math.PI * 0.52);
-          rackCtx.strokeStyle = '#1c1812'; rackCtx.lineWidth = 2.4; rackCtx.beginPath(); rackCtx.moveTo(vu.cx, vu.cy); rackCtx.lineTo(vu.cx + Math.cos(ang) * (vu.len || 54), vu.cy + Math.sin(ang) * (vu.len || 54)); rackCtx.stroke();
+          rackCtx.strokeStyle = '#1c1812'; rackCtx.lineWidth = 2.4; rackCtx.beginPath();
+          rackCtx.moveTo(vu.cx, vu.cy); rackCtx.lineTo(vu.cx + Math.cos(ang) * (vu.len || 54), vu.cy + Math.sin(ang) * (vu.len || 54)); rackCtx.stroke();
         });
       }
 
       function drawNativeSpriteAtAnchor(ctx, spriteImg, anchorCfg) {
-        if (!spriteImg || !spriteImg.complete || spriteImg.naturalWidth <= 0) return;
+        if (!spriteImg?.complete || spriteImg.naturalWidth <= 0) return;
         const cfg = anchorCfg || { cx: 1500, cy: 628, offsetX: 0, offsetY: 0 }, nw = spriteImg.naturalWidth, nh = spriteImg.naturalHeight;
         if (nw >= 1800 && nh >= 1000) { ctx.drawImage(spriteImg, cfg.offsetX || 0, cfg.offsetY || 0); return; }
         ctx.drawImage(spriteImg, Math.round((cfg.cx || 0) + (cfg.offsetX || 0) - nw * 0.5), Math.round((cfg.cy || 0) + (cfg.offsetY || 0) - nh * 0.5));
@@ -1761,7 +2005,7 @@
       /* ---------------------------------------------------------
          Settings Modal (Real Asset Probing on Open & Verify)
       --------------------------------------------------------- */
-      let draftGames = [], draftVerifyPills = [], zipSearchTimer = null, zipSearchSeq = 0, settingsOpenSeq = 0;
+      let draftGames = [], draftVerifyPills = [], zipSearchTimer = null, settingsOpenSeq = 0;
       function hideZipMatches() { zipMatchesEl.classList.remove('open'); zipMatchesEl.innerHTML = ''; }
       zipCodeEl.addEventListener('input', () => { clearTimeout(zipSearchTimer); zipSearchTimer = setTimeout(async () => { const q = zipCodeEl.value.trim(); if (/^\d{5}$/.test(q)) { const hit = await lookupZippopotamUs(q); zipPreviewEl.textContent = hit ? hit.label : 'NOT FOUND'; } }, 250); });
 
@@ -1771,8 +2015,7 @@
         let okCount = 0, fbCount = 0, missCount = 0;
         for (let i = 0; i < draftGames.length; i++) {
           if (currentSeq !== settingsOpenSeq) return;
-          const entry = draftGames[i], pill = draftVerifyPills[i];
-          const res = await probeGameEntry(entry);
+          const entry = draftGames[i], pill = draftVerifyPills[i], res = await probeGameEntry(entry);
           if (currentSeq !== settingsOpenSeq) return;
           verifyStatusCache.set(gameVerifyKey(entry), res);
           if (pill) { pill.className = `status-pill ${res.cls}`; pill.textContent = res.text; }
@@ -1820,26 +2063,17 @@
         if (!prevGps && nextGps) triggerPermissionGrantRecheck();
       });
       document.getElementById('btn-verify-games').addEventListener('click', () => verifyDraftGames());
-      document.getElementById('btn-copy-games-json').addEventListener('click', () => {
-        navigator.clipboard?.writeText(JSON.stringify(buildTerminalConfigPayload(), null, 2)).then(() => { settingsStatusEl.textContent = 'JSON copied to clipboard.'; }).catch(() => {});
-      });
-      document.getElementById('btn-download-games-json').addEventListener('click', () => {
-        const blob = new Blob([JSON.stringify(buildTerminalConfigPayload(), null, 2)], { type: 'application/json' });
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'retro_terminal_config.json'; a.click();
-      });
-      folderInputEl.addEventListener('change', (e) => {
-        const files = Array.from(e.target.files || []); sessionBlobUrls.clear();
-        files.forEach((f) => sessionBlobUrls.set(f.name.toLowerCase(), URL.createObjectURL(f)));
-        localSummaryEl.textContent = `Mounted ${files.length} local files.`; verifyDraftGames();
-      });
+      document.getElementById('btn-copy-games-json').addEventListener('click', () => { navigator.clipboard?.writeText(JSON.stringify(buildTerminalConfigPayload(), null, 2)).then(() => { settingsStatusEl.textContent = 'JSON copied to clipboard.'; }).catch(() => {}); });
+      document.getElementById('btn-download-games-json').addEventListener('click', () => { const blob = new Blob([JSON.stringify(buildTerminalConfigPayload(), null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'retro_terminal_config.json'; a.click(); });
+      folderInputEl.addEventListener('change', (e) => { const files = Array.from(e.target.files || []); sessionBlobUrls.clear(); files.forEach((f) => sessionBlobUrls.set(f.name.toLowerCase(), URL.createObjectURL(f))); localSummaryEl.textContent = `Mounted ${files.length} local files.`; verifyDraftGames(); });
 
       /* ---------------------------------------------------------
-         Calibration & Switch Controls
+         Calibration Dragging & Arrow/Shift+Arrow Nudging
       --------------------------------------------------------- */
       let calibrationMode = false, draggingHandle = null, selectedAnchorId = null;
       function getCalibrationHandles() {
         const hw = cal.hardwareControls, q = cal.crtQuad, a = cal.crtArcs, sc = cal.scope, clipR = Math.max(20, sc.clipR || sc.r || 126);
-        return [
+        const handles = [
           { id: 'crtQuad.tl', label: 'CRT TL', x: q.tl.x, y: q.tl.y, obj: q.tl, kind: 'xy' },
           { id: 'crtQuad.tr', label: 'CRT TR', x: q.tr.x, y: q.tr.y, obj: q.tr, kind: 'xy' },
           { id: 'crtQuad.br', label: 'CRT BR', x: q.br.x, y: q.br.y, obj: q.br, kind: 'xy' },
@@ -1848,9 +2082,15 @@
           { id: 'crtArcs.bottom', label: 'ARC BOTTOM', x: (q.bl.x + q.br.x) * 0.5, y: (q.bl.y + q.br.y) * 0.5 + (a.bottom || 0), obj: a, arcKey: 'bottom', kind: 'arc' },
           { id: 'crtArcs.left', label: 'ARC LEFT', x: (q.tl.x + q.bl.x) * 0.5 - (a.left || 0), y: (q.tl.y + q.bl.y) * 0.5, obj: a, arcKey: 'left', kind: 'arc' },
           { id: 'crtArcs.right', label: 'ARC RIGHT', x: (q.tr.x + q.br.x) * 0.5 + (a.right || 0), y: (q.tr.y + q.br.y) * 0.5, obj: a, arcKey: 'right', kind: 'arc' },
+          { id: 'textSafe', label: 'TEXT SAFE', x: cal.textSafe.x + cal.textSafe.w, y: cal.textSafe.y + cal.textSafe.h, obj: cal.textSafe, kind: 'box' },
+          { id: 'gpsLed', label: 'GPS LED', x: cal.gpsLed.x, y: cal.gpsLed.y, obj: cal.gpsLed, kind: 'xy' },
+          { id: 'scope', label: 'SCOPE', x: sc.cx, y: sc.cy, obj: sc, kind: 'cxy' },
           { id: 'scopeClipR', label: 'SCOPE CLIP R', x: sc.cx + clipR, y: sc.cy, obj: sc, kind: 'scopeRadius' },
+          { id: 'clock', label: 'CLOCK', x: cal.clock.x, y: cal.clock.y, obj: cal.clock, kind: 'xy' },
           { id: 'keyhole', label: 'KEYHOLE', x: hw.keyhole.cx, y: hw.keyhole.cy, obj: hw.keyhole, kind: 'cxy' }
         ];
+        cal.leds.forEach((led) => handles.push({ id: `led:${led.id}`, label: led.label, x: led.x, y: led.y, obj: led, kind: 'xy' }));
+        return handles;
       }
       function updateCalHudReadout() {
         const active = getCalibrationHandles().find((h) => h.id === selectedAnchorId);
@@ -1864,6 +2104,26 @@
       document.getElementById('btn-toggle-cal-from-settings').addEventListener('click', () => { closeSettingsModal(); toggleCalibration(true); });
       document.getElementById('btn-exit-cal').addEventListener('click', () => toggleCalibration(false));
       function stageCoordsFromEvent(e) { const r = stageEl.getBoundingClientRect(); return { x: Math.round(((e.clientX - r.left) / Math.max(1, r.width)) * 1920), y: Math.round(((e.clientY - r.top) / Math.max(1, r.height)) * 1080) }; }
+
+      function setArcFromPointer(handle, pt) {
+        const q = cal.crtQuad;
+        let nextVal = 0;
+        if (handle.arcKey === 'top') nextVal = ((q.tl.y + q.tr.y) * 0.5) - pt.y;
+        else if (handle.arcKey === 'bottom') nextVal = pt.y - ((q.bl.y + q.br.y) * 0.5);
+        else if (handle.arcKey === 'left') nextVal = ((q.tl.x + q.bl.x) * 0.5) - pt.x;
+        else if (handle.arcKey === 'right') nextVal = pt.x - ((q.tr.x + q.br.x) * 0.5);
+        handle.obj[handle.arcKey] = Math.max(0, Math.min(220, Math.round(nextVal)));
+      }
+      function moveHandleBy(handle, dx, dy) {
+        if (handle.kind === 'box') { handle.obj.w = Math.max(200, handle.obj.w + dx); handle.obj.h = Math.max(200, handle.obj.h + dy); }
+        else if (handle.kind === 'arc') {
+          const delta = handle.arcKey === 'top' ? -dy : handle.arcKey === 'bottom' ? dy : handle.arcKey === 'left' ? -dx : dx;
+          handle.obj[handle.arcKey] = Math.max(0, Math.min(220, Math.round((handle.obj[handle.arcKey] || 0) + delta)));
+        } else if (handle.kind === 'scopeRadius') {
+          handle.obj.clipR = Math.max(20, Math.min(Math.max(80, handle.obj.r || 220), Math.round((handle.obj.clipR || 126) + dx)));
+        } else if (handle.kind === 'xy') { handle.obj.x += dx; handle.obj.y += dy; }
+        else { handle.obj.cx += dx; handle.obj.cy += dy; }
+      }
 
       overlayCanvas.addEventListener('mousedown', (e) => {
         unlockAudioFromGesture();
@@ -1883,9 +2143,11 @@
       window.addEventListener('mousemove', (e) => {
         if (!calibrationMode || !draggingHandle) return;
         const pt = stageCoordsFromEvent(e);
-        if (draggingHandle.kind === 'scopeRadius') draggingHandle.obj.clipR = Math.max(20, Math.min(220, Math.round(Math.hypot(pt.x - draggingHandle.obj.cx, pt.y - draggingHandle.obj.cy))));
+        if (draggingHandle.kind === 'box') { draggingHandle.obj.w = Math.max(200, pt.x - cal.textSafe.x); draggingHandle.obj.h = Math.max(200, pt.y - cal.textSafe.y); }
+        else if (draggingHandle.kind === 'arc') { setArcFromPointer(draggingHandle, pt); }
+        else if (draggingHandle.kind === 'scopeRadius') { draggingHandle.obj.clipR = Math.max(20, Math.min(Math.max(80, draggingHandle.obj.r || 220), Math.round(Math.hypot(pt.x - draggingHandle.obj.cx, pt.y - draggingHandle.obj.cy)))); }
         else if (draggingHandle.kind === 'xy') { draggingHandle.obj.x = pt.x; draggingHandle.obj.y = pt.y; }
-        else if (draggingHandle.kind === 'cxy') { draggingHandle.obj.cx = pt.x; draggingHandle.obj.cy = pt.y; }
+        else { draggingHandle.obj.cx = pt.x; draggingHandle.obj.cy = pt.y; }
         updateCalHudReadout(); saveCalibration();
       });
       window.addEventListener('mouseup', () => { draggingHandle = null; });
@@ -1899,19 +2161,32 @@
         if (!calibrationMode) return;
         overlayCtx.save(); buildBarrelCrtPath(overlayCtx, cal.crtQuad, cal.crtArcs, 0);
         overlayCtx.setLineDash([8, 6]); overlayCtx.lineWidth = 2; overlayCtx.strokeStyle = 'rgba(77, 255, 94, 0.85)'; overlayCtx.stroke(); overlayCtx.setLineDash([]);
+        overlayCtx.strokeStyle = '#ffcc33'; overlayCtx.lineWidth = 2; overlayCtx.strokeRect(cal.textSafe.x, cal.textSafe.y, cal.textSafe.w, cal.textSafe.h);
         const sc = cal.scope, clipR = Math.max(20, sc.clipR || sc.r || 126);
         overlayCtx.setLineDash([6, 5]); overlayCtx.strokeStyle = 'rgba(92, 232, 255, 0.85)'; overlayCtx.beginPath(); overlayCtx.arc(sc.cx, sc.cy, clipR, 0, Math.PI * 2); overlayCtx.stroke(); overlayCtx.setLineDash([]);
         getCalibrationHandles().forEach((h) => {
-          overlayCtx.beginPath(); overlayCtx.arc(h.x, h.y, h.id === selectedAnchorId ? 20 : 12, 0, Math.PI * 2);
-          overlayCtx.fillStyle = h.id === selectedAnchorId ? 'rgba(255, 190, 59, 0.28)' : 'rgba(92, 232, 255, 0.16)'; overlayCtx.fill();
-          overlayCtx.lineWidth = 2; overlayCtx.strokeStyle = h.id === selectedAnchorId ? '#ffbe3b' : '#5ce8ff'; overlayCtx.stroke();
+          const isSel = h.id === selectedAnchorId;
+          overlayCtx.beginPath(); overlayCtx.arc(h.x, h.y, isSel ? 20 : 12, 0, Math.PI * 2);
+          overlayCtx.fillStyle = isSel ? 'rgba(255, 190, 59, 0.28)' : 'rgba(92, 232, 255, 0.16)'; overlayCtx.fill();
+          overlayCtx.lineWidth = isSel ? 3 : 1.8; overlayCtx.strokeStyle = isSel ? '#ffbe3b' : '#5ce8ff'; overlayCtx.stroke();
         });
         overlayCtx.restore();
       }
 
       window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && settingsBackdropEl.classList.contains('open')) { closeSettingsModal(); return; }
-        if (!/INPUT|SELECT|TEXTAREA/.test(e.target.tagName || '') && (e.key === 'c' || e.key === 'C')) toggleCalibration();
+        if (!/INPUT|SELECT|TEXTAREA/.test(e.target.tagName || '') && (e.key === 'c' || e.key === 'C')) { toggleCalibration(); return; }
+        if (!calibrationMode) return;
+        if (e.key === 'Enter') { draggingHandle = null; selectedAnchorId = null; updateCalHudReadout(); return; }
+        const active = getCalibrationHandles().find((h) => h.id === selectedAnchorId);
+        if (!active) return;
+        const step = e.shiftKey ? 10 : 1;
+        if (e.key === 'ArrowLeft') { moveHandleBy(active, -step, 0); e.preventDefault(); }
+        else if (e.key === 'ArrowRight') { moveHandleBy(active, step, 0); e.preventDefault(); }
+        else if (e.key === 'ArrowUp') { moveHandleBy(active, 0, -step); e.preventDefault(); }
+        else if (e.key === 'ArrowDown') { moveHandleBy(active, 0, step); e.preventDefault(); }
+        else return;
+        updateCalHudReadout(); saveCalibration();
       });
 
       /* ---------------------------------------------------------
@@ -1938,9 +2213,7 @@
           if (c64ActiveVideoEl && !c64ActiveVideoEl.paused) { try { c64ActiveVideoEl.pause(); } catch (_) {} }
         } else {
           startLoop();
-          if (sim.mode === 'C64_BASIC' && sim.c64State?.phase === 'LOADING' && c64ActiveVideoEl?.src) {
-            c64ActiveVideoEl.play().catch(() => {});
-          }
+          if (sim.mode === 'C64_BASIC' && sim.c64State?.phase === 'LOADING' && c64ActiveVideoEl?.src) c64ActiveVideoEl.play().catch(() => {});
         }
       });
 
