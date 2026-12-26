@@ -2093,9 +2093,9 @@
             .then((loc) => pollOverheadAirspace().then(() => loc))
             .then((loc) => {
               if (loc && loc.status === 'LOCKED') {
-                pushLog(`GPS LOCK ACQUIRED // ${loc.label}`, '#4dff5e', 'GPS');
+                pushLog(`GPS LOCK ACQUIRED // ${loc.label}`, '#5ce8ff', 'GPS');
               } else if (loc && loc.status === 'FALLBACK_ZIP') {
-                pushLog(`GPS TIMEOUT // USING ${loc.label}`, '#ffbe3b', 'GPS');
+                pushLog(`GPS TIMEOUT // USING ${loc.label}`, '#ff4433', 'GPS');
               }
             })
             .catch(() => {});
