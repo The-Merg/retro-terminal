@@ -195,7 +195,7 @@
       background: #0b1116;
       border: 1px solid rgba(77, 255, 94, 0.5);
       border-radius: 8px;
-      box-shadow: 0 24px 80px rgba(0, 0, 0, 95);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.95);
       overflow: hidden;
     }
 
@@ -1370,7 +1370,8 @@
         lastModeByFamily: {}, liveWx: { tempF: 44, gustKt: 14, pressureHpa: 1016, weatherCode: 1, condition: 'CLEAR/FAIR', stormCells: [] },
         liveFlights: [], flightCacheUpdatedAt: 0, activeStory: null, anomalyEvent: null, matrixRain: null, amberRain: null,
         wxWrapLogged: false, wxWrapLine: '', logLines: [], nextLineAt: 0, typingState: null, c64State: null,
-        vuLevelL: 0.28, vuLevelR: 0.34, ledStates: { UPLINK: true, SYS_CHK: true, DATA_LINK: true, BUFFER: false, INTRUSION: false, CARRIER: true, POWER: true }
+        vuLevelL: 0.28, vuLevelR: 0.34, radarSweepRad: 0,
+        ledStates: { UPLINK: true, SYS_CHK: true, DATA_LINK: true, BUFFER: false, INTRUSION: false, CARRIER: true, POWER: true }
       };
 
       const PWR_DRAIN_VARIANTS = [
@@ -1444,24 +1445,60 @@
       ];
       const recentAegisTemplates = [];
       function randRange(min, max, decimals = 0) { const v = min + Math.random() * (max - min); return decimals <= 0 ? String(Math.round(v)) : v.toFixed(decimals); }
+
+      const TELEMETRY_JITTER_MAP = {
+        VOLT_120: () => randRange(118.9, 120.7, 1),
+        FREQ_60: () => randRange(59.97, 60.04, 2),
+        RSSI_DBM: () => `-${randRange(56, 68, 0)}`,
+        PCT_38: () => randRange(24, 52, 0),
+        TEMP_21: () => randRange(20.4, 22.8, 1),
+        TEMP_26: () => randRange(25.1, 28.4, 1),
+        SNR_19: () => randRange(15.2, 23.8, 1),
+        MS_2500: () => randRange(2350, 2650, 0),
+        MV_04: () => randRange(0.2, 0.8, 1),
+        SEC_240: () => randRange(180, 300, 0),
+        PCT_99_9: () => randRange(99.91, 99.99, 2),
+        KV_24: () => randRange(23.6, 24.5, 1),
+        VOLT_13_6: () => randRange(13.4, 13.8, 1),
+        MV_18: () => randRange(8, 26, 0),
+        MBPS_410: () => randRange(360, 465, 0),
+        TEMP_22: () => randRange(21.0, 23.6, 1),
+        PCT_44: () => randRange(36, 54, 0),
+        TEMP_24: () => randRange(23.2, 26.2, 1),
+        PCT_48: () => randRange(40, 58, 0),
+        US_14: () => randRange(6, 29, 0),
+        US_6: () => randRange(3, 12, 0),
+        HZ_12: () => randRange(4, 22, 0),
+        PCT_94: () => randRange(91, 98, 0),
+        PCT_19: () => randRange(11, 31, 0),
+        BLOCKS_128: () => randRange(96, 256, 0),
+        DB_108: () => randRange(104, 113, 0),
+        SWR_18: () => randRange(11, 24, 0),
+        VOLT_5_02: () => randRange(4.98, 5.06, 2),
+        VOLT_12_08: () => randRange(11.96, 12.16, 2),
+        VOLT_12_04: () => randRange(11.92, 12.14, 2),
+        PKT_3: () => randRange(0, 9, 0),
+        MS_14: () => randRange(8, 24, 0),
+        KP_2_1: () => randRange(1.2, 3.1, 1),
+        HPA_1016: () => randRange(1008, 1025, 0),
+        SEC_38: () => randRange(12, 65, 0),
+        FLIGHTS_6: () => randRange(2, 12, 0),
+        PCT_98: () => randRange(96, 100, 0),
+        US_42: () => randRange(24, 68, 0),
+        MA_84: () => randRange(76, 94, 0),
+        DEG_1_4: () => randRange(0.6, 2.4, 1),
+        PCT_27: () => randRange(18, 46, 0),
+        VSYNC_60: () => randRange(59.96, 60.03, 2),
+        VOLT_3_08: () => randRange(3.02, 3.14, 2),
+        MA_0_3: () => randRange(0.1, 0.6, 1),
+        HRS_412: () => randRange(412, 460, 0)
+      };
+
       function jitterTelemetryLine(template) {
-        return String(template).replace(/\{\{([A-Z0-9_]+)\}\}/g, (_, t) => ({
-          VOLT_120: randRange(118.9, 120.7, 1), FREQ_60: randRange(59.97, 60.04, 2), RSSI_DBM: `-${randRange(56, 68, 0)}`,
-          PCT_38: randRange(24, 52, 0), TEMP_21: randRange(20.4, 22.8, 1), TEMP_26: randRange(25.1, 28.4, 1),
-          SNR_19: randRange(15.2, 23.8, 1), MS_2500: randRange(2350, 2650, 0), MV_04: randRange(0.2, 0.8, 1),
-          SEC_240: randRange(180, 300, 0), PCT_99_9: randRange(99.91, 99.99, 2), KV_24: randRange(23.6, 24.5, 1),
-          VOLT_13_6: randRange(13.4, 13.8, 1), MV_18: randRange(8, 26, 0), MBPS_410: randRange(360, 465, 0),
-          TEMP_22: randRange(21.0, 23.6, 1), PCT_44: randRange(36, 54, 0), TEMP_24: randRange(23.2, 26.2, 1),
-          PCT_48: randRange(40, 58, 0), US_14: randRange(6, 29, 0), US_6: randRange(3, 12, 0), HZ_12: randRange(4, 22, 0),
-          PCT_94: randRange(91, 98, 0), PCT_19: randRange(11, 31, 0), BLOCKS_128: randRange(96, 256, 0),
-          DB_108: randRange(104, 113, 0), SWR_18: randRange(11, 24, 0), VOLT_5_02: randRange(4.98, 5.06, 2),
-          VOLT_12_08: randRange(11.96, 12.16, 2), VOLT_12_04: randRange(11.92, 12.14, 2), PKT_3: randRange(0, 9, 0),
-          MS_14: randRange(8, 24, 0), KP_2_1: randRange(1.2, 3.1, 1), HPA_1016: randRange(1008, 1025, 0),
-          SEC_38: randRange(12, 65, 0), FLIGHTS_6: randRange(2, 12, 0), PCT_98: randRange(96, 100, 0),
-          US_42: randRange(24, 68, 0), MA_84: randRange(76, 94, 0), DEG_1_4: randRange(0.6, 2.4, 1),
-          PCT_27: randRange(18, 46, 0), VSYNC_60: randRange(59.96, 60.03, 2), VOLT_3_08: randRange(3.02, 3.14, 2),
-          MA_0_3: randRange(0.1, 0.6, 1), HRS_412: randRange(412, 460, 0)
-        }[t] ?? t));
+        return String(template).replace(/\{\{([A-Z0-9_]+)\}\}/g, (_, token) => {
+          const fn = TELEMETRY_JITTER_MAP[token];
+          return fn ? fn() : token;
+        });
       }
       function pickNextAegisLine() {
         const fresh = AEGIS_TELEMETRY_LINES.filter((t) => !recentAegisTemplates.includes(t));
@@ -1973,7 +2010,7 @@
         const clk = cal.clock;
         if (clk) {
           const activeCode = sim.anomalyEvent?.clockCode || sim.activeStory?.clockCode || null;
-          const useClock = !activeCode || sim.mode === 'AEGIS_84' || bootP !== null && bootP >= 0.85;
+          const useClock = !activeCode || sim.mode === 'AEGIS_84' || (bootP !== null && bootP >= 0.85);
           const d = new Date(), text = useClock ? `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}` : String(activeCode).padEnd(4, ' ').slice(0, 4);
           const litRgb = useClock ? 'rgb(255, 59, 48)' : 'rgb(77, 255, 94)', unlitRgb = 'rgba(130, 22, 22, 0.30)';
           rackCtx.save(); rackCtx.translate(clk.x + clk.w * 0.5, clk.y + clk.h * 0.5); rackCtx.transform(1, 0, clk.slant || -0.18, 1, 0, 0);
