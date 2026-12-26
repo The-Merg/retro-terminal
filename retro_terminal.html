@@ -630,10 +630,12 @@
         'retro_terminal_c64_games_v2'
       ];
       const C64_GAME_DURATION_MS = 15000;
+      const C64_DEFAULT_LOAD_MS = 2600;
       const C64_VIDEO_SAFETY_MAX_MS = 180000;
       const C64_GAMES_DIR = './c64/games/';
       const C64_NO_GAME_PNG = './c64/c64_no_game.png';
       const C64_INK_COLOR = '#7689e4';
+      const ENABLE_AIRSPACE_BOGEY_BLIP = true;
       const BLIP_STYLES = ['DOUBLE_PULSE'];
 
       const COLLAPSE_VARIANTS = {
@@ -1342,6 +1344,8 @@
         });
       }
 
+      let locationPollInFlight = null;
+
       async function resolveActiveLocation() {
         if (locationConfig.gpsEnabled) {
           const gps = await requestBrowserGps();
@@ -1792,6 +1796,140 @@
       }
 
       /* ---------------------------------------------------------
+         AEGIS-84 Telemetry Pool (50 Lines + Jitter + Anti-Repeater)
+      --------------------------------------------------------- */
+      const AEGIS_TELEMETRY_LINES = [
+        'BUS-01 NOMINAL // {{VOLT_120}}V RMS // FREQ {{FREQ_60}} HZ',
+        'LINK-A RELAY LOCKED [RSSI {{RSSI_DBM}} dBm]',
+        'LOCAL SENSOR ARRAY ONLINE // TELEMETRY NOMINAL',
+        'MEMORY BANK 0..3 PARITY VERIFIED // ZERO ERRORS',
+        'TELEMETRY RING BUFFER AT {{PCT_38}}% CAPACITY',
+        'CHRONO LOCK VERIFIED AGAINST GPS/NTP STRATUM-1',
+        'SECTOR-4 ATMOSPHERIC PROBE STREAMING PACKETS',
+        'DUPLEX SERIAL UART-2 IDLE // FRAMING CLEAN',
+        'RACK COOLING INTAKE {{TEMP_21}}C // EXHAUST {{TEMP_26}}C',
+        'SUB-CARRIER LOCK ON 148.550 MHZ // SNR +{{SNR_19}} dB',
+        'LOCAL STORAGE BLOCK CHECKSUM PASS [OK]',
+        'WATCHDOG TIMER ARMED // INTERVAL {{MS_2500}}ms',
+        'ADC-01 CALIBRATION DRIFT < {{MV_04}} mV // NOMINAL',
+        'KEYHOLE INTERLOCK ARMED // OVERRIDE STANDBY',
+        'RAINVIEWER TILE CACHE WARM // TTL {{SEC_240}}s',
+        'BUS ARBITER GRANTS: {{PCT_99_9}}% // ZERO STARVATION',
+        'CRT FLYBACK HV RAIL {{KV_24}} KV // CORONA CLEAN',
+        'VU-A / VU-B BALLISTICS DAMPED // NO CLIPPING',
+        'UPS FLOAT CHARGE {{VOLT_13_6}}V // CELL DELTA {{MV_18}} mV',
+        'DMA CHANNEL-2 BURST RATE {{MBPS_410}} MB/S // NO DROPS',
+        'TEMP PROBE BAY-A {{TEMP_22}}C // FAN PWM {{PCT_44}}%',
+        'TEMP PROBE BAY-B {{TEMP_24}}C // FAN PWM {{PCT_48}}%',
+        'NTP STRATUM-1 OFFSET {{US_14}} US // JITTER {{US_6}} US',
+        'FRAME SYNC LOCKED // LINE RATE 15.734 KHZ',
+        'HORIZONTAL AFC LOOP ERROR {{HZ_12}} HZ // STABLE',
+        'VERTICAL HOLD MARGIN {{PCT_94}}% // RETRACE CLEAN',
+        'SERIAL FIFO WATERMARK {{PCT_19}}% // FLOW CTRL OFF',
+        'PARITY SCRUBBER PASS // {{BLOCKS_128}} BLOCKS SCANNED',
+        'RF FRONT-END NOISE FLOOR -{{DB_108}} dBm // QUIET',
+        'ANTENNA SWR 1.{{SWR_18}}:1 // MATCH NETWORK LOCKED',
+        'EEPROM CONFIG CRC32 VERIFIED // SNAPSHOT CURRENT',
+        'AUXILIARY RAIL +5V MEASURED AT {{VOLT_5_02}}V',
+        'AUXILIARY RAIL +12V MEASURED AT {{VOLT_12_08}}V',
+        'AUXILIARY RAIL -12V MEASURED AT -{{VOLT_12_04}}V',
+        'PACKET QUEUE DEPTH {{PKT_3}} FRAMES // DRAINING',
+        'WATCHDOG HEARTBEAT ACK IN {{MS_14}}ms',
+        'GEOMAGNETIC QUIET BASELINE // KP {{KP_2_1}}',
+        'BAROMETRIC TREND {{HPA_1016}} hPa // STEADY',
+        'RADAR INGEST WORKER IDLE // LAST POLL {{SEC_38}}s AGO',
+        'OPENSKY STATE CACHE {{FLIGHTS_6}} TRACKS // VALID',
+        'DISK SMART HEALTH {{PCT_98}}% // WEAR LEVELING OK',
+        'INTERRUPT LATENCY P99 {{US_42}} US // WITHIN SPEC',
+        'COAX SHIELD CONTINUITY CHECK // PASS',
+        'BIAS TEE CURRENT {{MA_84}} mA // NOMINAL',
+        'PHASE LOCKED LOOP PHASE ERROR {{DEG_1_4}} DEG',
+        'LOG ROTATION CHECK // {{PCT_27}}% OF QUOTA USED',
+        'CONSOLE VSYNC COUNTER {{VSYNC_60}} HZ // LOCKED',
+        'BACKUP SRAM BATTERY {{VOLT_3_08}}V // HEALTHY',
+        'ISOLATION TRANSFORMER LEAKAGE {{MA_0_3}} mA // SAFE',
+        'TELEMETRY DAEMON UPTIME {{HRS_412}}H // NO PANICS'
+      ];
+
+      function randRange(min, max, decimals = 0) {
+        const val = min + Math.random() * (max - min);
+        return decimals <= 0 ? String(Math.round(val)) : val.toFixed(decimals);
+      }
+
+      function jitterTelemetryLine(template) {
+        return String(template).replace(/\{\{([A-Z0-9_]+)\}\}/g, (_, token) => {
+          switch (token) {
+            case 'VOLT_120': return randRange(118.9, 120.7, 1);
+            case 'FREQ_60': return randRange(59.97, 60.04, 2);
+            case 'RSSI_DBM': return `-${randRange(56, 68, 0)}`;
+            case 'PCT_38': return randRange(24, 52, 0);
+            case 'TEMP_21': return randRange(20.4, 22.8, 1);
+            case 'TEMP_26': return randRange(25.1, 28.4, 1);
+            case 'SNR_19': return randRange(15.2, 23.8, 1);
+            case 'MS_2500': return randRange(2350, 2650, 0);
+            case 'MV_04': return randRange(0.2, 0.8, 1);
+            case 'SEC_240': return randRange(180, 300, 0);
+            case 'PCT_99_9': return randRange(99.91, 99.99, 2);
+            case 'KV_24': return randRange(23.6, 24.5, 1);
+            case 'VOLT_13_6': return randRange(13.4, 13.8, 1);
+            case 'MV_18': return randRange(8, 26, 0);
+            case 'MBPS_410': return randRange(360, 465, 0);
+            case 'TEMP_22': return randRange(21.0, 23.6, 1);
+            case 'PCT_44': return randRange(36, 54, 0);
+            case 'TEMP_24': return randRange(23.2, 26.2, 1);
+            case 'PCT_48': return randRange(40, 58, 0);
+            case 'US_14': return randRange(6, 29, 0);
+            case 'US_6': return randRange(3, 12, 0);
+            case 'HZ_12': return randRange(4, 22, 0);
+            case 'PCT_94': return randRange(91, 98, 0);
+            case 'PCT_19': return randRange(11, 31, 0);
+            case 'BLOCKS_128': return randRange(96, 256, 0);
+            case 'DB_108': return randRange(104, 113, 0);
+            case 'SWR_18': return randRange(11, 24, 0);
+            case 'VOLT_5_02': return randRange(4.98, 5.06, 2);
+            case 'VOLT_12_08': return randRange(11.96, 12.16, 2);
+            case 'VOLT_12_04': return randRange(11.92, 12.14, 2);
+            case 'PKT_3': return randRange(0, 9, 0);
+            case 'MS_14': return randRange(8, 24, 0);
+            case 'KP_2_1': return randRange(1.2, 3.1, 1);
+            case 'HPA_1016': return randRange(1008, 1025, 0);
+            case 'SEC_38': return randRange(12, 65, 0);
+            case 'FLIGHTS_6': return randRange(2, 12, 0);
+            case 'PCT_98': return randRange(96, 100, 0);
+            case 'US_42': return randRange(24, 68, 0);
+            case 'MA_84': return randRange(76, 94, 0);
+            case 'DEG_1_4': return randRange(0.6, 2.4, 1);
+            case 'PCT_27': return randRange(18, 46, 0);
+            case 'VSYNC_60': return randRange(59.96, 60.03, 2);
+            case 'VOLT_3_08': return randRange(3.02, 3.14, 2);
+            case 'MA_0_3': return randRange(0.1, 0.6, 1);
+            case 'HRS_412': return randRange(412, 460, 0);
+            default: return token;
+          }
+        });
+      }
+
+      const recentAegisTemplates = [];
+      const AEGIS_ANTI_REPEAT_WINDOW = 10;
+
+      function pickNextAegisLine() {
+        const pool = AEGIS_TELEMETRY_LINES;
+        const fresh = pool.filter((tpl) => !recentAegisTemplates.includes(tpl));
+        const candidates = fresh.length
+          ? fresh
+          : pool.filter((tpl) => tpl !== recentAegisTemplates[recentAegisTemplates.length - 1]);
+        const chosenTpl = (candidates.length ? candidates : pool)[
+          Math.floor(Math.random() * (candidates.length || pool.length))
+        ];
+
+        recentAegisTemplates.push(chosenTpl);
+        if (recentAegisTemplates.length > AEGIS_ANTI_REPEAT_WINDOW) {
+          recentAegisTemplates.shift();
+        }
+        return jitterTelemetryLine(chosenTpl);
+      }
+
+      /* ---------------------------------------------------------
          Weather & Animated RainViewer Radar Frame Loader
       --------------------------------------------------------- */
       const liveRadar = { host: '', framePath: '', fetchedAt: 0, lastKey: '', status: 'IDLE', tiles: new Map(), frames: [], frameIdx: 0, lastStepAt: 0, composite: document.createElement('canvas') };
@@ -1885,24 +2023,37 @@
         return `WX RADAR // ${cond} · ${temp} · ${gust} · ${baro}`;
       }
 
-      async function pollWeatherForActiveLocation() {
-        const loc = await resolveActiveLocation();
-        if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) {
-          if (!sim.liveWx.stormCells.length) sim.liveWx.stormCells = buildStormCellsFromWeather(14, 1016, 1);
-          pollLiveRadarTiles(false); return;
-        }
+      async function pollWeatherForActiveLocation(opts = {}) {
+        if (locationPollInFlight && !opts.forceGps) return locationPollInFlight;
+
+        const run = (async () => {
+          const loc = await resolveActiveLocation();
+          if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lon)) {
+            if (!sim.liveWx.stormCells.length) sim.liveWx.stormCells = buildStormCellsFromWeather(14, 1016, 1);
+            pollLiveRadarTiles(false);
+            return null;
+          }
+          try {
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,wind_gusts_10m,surface_pressure,weather_code&temperature_unit=fahrenheit&wind_speed_unit=kn`;
+            const res = await fetch(url, { cache: 'no-store' });
+            if (!res.ok) throw new Error('wx');
+            const cur = (await res.json()).current || {};
+            const tempF = Math.round(cur.temperature_2m ?? 44), gustKt = Math.round(cur.wind_gusts_10m ?? 14), pressureHpa = Math.round(cur.surface_pressure ?? 1016), code = Number(cur.weather_code ?? 1);
+            sim.liveWx = { tempF, gustKt, pressureHpa, weatherCode: code, condition: code >= 95 ? 'THUNDERSTORM' : code >= 61 ? 'PRECIPITATION' : code >= 3 ? 'OVERCAST' : 'CLEAR/FAIR', stormCells: buildStormCellsFromWeather(gustKt, pressureHpa, code) };
+            if (sim.mode === 'NWS_BUCKHALL' && sim.activeStory) sim.activeStory.title = buildLiveWxTitle(sim.liveWx);
+            pollLiveRadarTiles(opts.forceRadar === true);
+          } catch (_) {
+            if (!sim.liveWx.stormCells.length) sim.liveWx.stormCells = buildStormCellsFromWeather(sim.liveWx.gustKt, sim.liveWx.pressureHpa, sim.liveWx.weatherCode);
+            pollLiveRadarTiles(opts.forceRadar === true);
+          }
+          return locationConfig;
+        })();
+
+        if (!opts.forceGps) locationPollInFlight = run;
         try {
-          const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,wind_gusts_10m,surface_pressure,weather_code&temperature_unit=fahrenheit&wind_speed_unit=kn`;
-          const res = await fetch(url, { cache: 'no-store' });
-          if (!res.ok) throw new Error('wx');
-          const cur = (await res.json()).current || {};
-          const tempF = Math.round(cur.temperature_2m ?? 44), gustKt = Math.round(cur.wind_gusts_10m ?? 14), pressureHpa = Math.round(cur.surface_pressure ?? 1016), code = Number(cur.weather_code ?? 1);
-          sim.liveWx = { tempF, gustKt, pressureHpa, weatherCode: code, condition: code >= 95 ? 'THUNDERSTORM' : code >= 61 ? 'PRECIPITATION' : code >= 3 ? 'OVERCAST' : 'CLEAR/FAIR', stormCells: buildStormCellsFromWeather(gustKt, pressureHpa, code) };
-          if (sim.mode === 'NWS_BUCKHALL' && sim.activeStory) sim.activeStory.title = buildLiveWxTitle(sim.liveWx);
-          pollLiveRadarTiles(false);
-        } catch (_) {
-          if (!sim.liveWx.stormCells.length) sim.liveWx.stormCells = buildStormCellsFromWeather(sim.liveWx.gustKt, sim.liveWx.pressureHpa, sim.liveWx.weatherCode);
-          pollLiveRadarTiles(false);
+          return await run;
+        } finally {
+          if (locationPollInFlight === run) locationPollInFlight = null;
         }
       }
 
@@ -1933,16 +2084,46 @@
         } catch (_) { if (!sim.liveFlights.length) sim.liveFlights = generateFallbackFlights(); }
       }
 
+      let gpsPermissionRecheckTimer = null;
+      function triggerPermissionGrantRecheck() {
+        if (!locationConfig.gpsEnabled) return;
+        clearTimeout(gpsPermissionRecheckTimer);
+        gpsPermissionRecheckTimer = setTimeout(() => {
+          pollWeatherForActiveLocation({ forceGps: true, forceRadar: true })
+            .then((loc) => pollOverheadAirspace().then(() => loc))
+            .then((loc) => {
+              if (loc && loc.status === 'LOCKED') {
+                pushLog(`GPS LOCK ACQUIRED // ${loc.label}`, '#4dff5e', 'GPS');
+              } else if (loc && loc.status === 'FALLBACK_ZIP') {
+                pushLog(`GPS TIMEOUT // USING ${loc.label}`, '#ffbe3b', 'GPS');
+              }
+            })
+            .catch(() => {});
+        }, 250);
+      }
+
+      function setupGeolocationPermissionListener() {
+        if (!navigator.permissions || !navigator.permissions.query) return;
+        navigator.permissions.query({ name: 'geolocation' })
+          .then((permStatus) => {
+            const handleChange = () => {
+              if (permStatus.state === 'granted' && locationConfig.gpsEnabled && locationConfig.status !== 'LOCKED') {
+                triggerPermissionGrantRecheck();
+              }
+            };
+            permStatus.onchange = handleChange;
+            if (typeof permStatus.addEventListener === 'function') {
+              permStatus.addEventListener('change', handleChange);
+            }
+          })
+          .catch(() => {});
+      }
+
+      setupGeolocationPermissionListener();
       pollWeatherForActiveLocation().then(() => pollOverheadAirspace());
-      setInterval(pollWeatherForActiveLocation, 10 * 60 * 1000);
+      setInterval(() => pollWeatherForActiveLocation(), 10 * 60 * 1000);
       setInterval(pollOverheadAirspace, 45 * 1000);
 
-      const AEGIS_TEMPLATES = [
-        ['BUS-01 NOMINAL // 119.8V RMS // FREQ 60.01 HZ', 'LINK-A RELAY LOCKED [RSSI -61 dBm]', 'LOCAL SENSOR ARRAY ONLINE // TELEMETRY NOMINAL'],
-        ['MEMORY BANK 0..3 PARITY VERIFIED // ZERO ERRORS', 'TELEMETRY RING BUFFER AT 38% CAPACITY', 'CHRONO LOCK VERIFIED AGAINST GPS/NTP STRATUM-1'],
-        ['SECTOR-4 ATMOSPHERIC PROBE STREAMING PACKETS', 'DUPLEX SERIAL UART-2 IDLE // FRAMING CLEAN', 'RACK COOLING INTAKE 21.4C // EXHAUST 26.1C'],
-        ['SUB-CARRIER LOCK ON 148.550 MHZ // SNR +19.4 dB', 'LOCAL STORAGE BLOCK CHECKSUM PASS [OK]', 'WATCHDOG TIMER ARMED // INTERVAL 2500ms']
-      ];
       const WX_SCENARIOS = ['SQUALL LINE APPROACH // DOPPLER VOLUME SWEEP', 'CONVECTIVE CELL CLUSTER // LOCAL SECTOR', 'GUST FRONT PASSAGE // WIND SHEAR ADVISORY', 'RAPID BAROMETRIC DIP // LOW PRESSURE TROUGH', 'WARM SECTOR RAIN BAND // MODERATE dBZ RETURNS', 'ISOLATED THUNDERSTORM CORE // LIGHTNING WATCH', 'POST-FRONTAL GUSTS // CLEARING LINE', 'COASTAL MOISTURE SURGE // LOW CEILING ECHOES'];
       const WX_WRAP_LINES = ['VOLUME SCAN COMPLETE // RADAR ARCHIVED — RESUMING AEGIS-84', 'SWEEP CYCLE FINISHED // LOCAL ECHO BUFFER COMMITTED', 'GUST FRONT WATCH CLOSED // BAROMETRIC TREND LOGGED', 'PRECIPITATION TRACK ARCHIVED // DOPPLER GAIN NOMINAL'];
       const AIR_SCENARIOS = ['LOCAL CORRIDOR OVERHEAD SWEEP', 'HIGH-ALTITUDE JETSTREAM TRANSIT SCAN', 'LOW-LEVEL ROTARY / LOCAL TRACKING', 'UNIDENTIFIED TRANSPONDER ECHO IN SECTOR', 'APPROACH STREAM STACK DETECTED ABOVE 10,000 FT', 'FAST TRACK BOGEY ALERT // BEARING CHANGE'];
@@ -2155,7 +2336,7 @@
           RANGE_HOLD_LINES.forEach((ln) => pushLog(ln, ln.includes('HOLD') ? '#ffbe3b' : '#4dff5e', 'RNG'));
         } else {
           if (wasOff) triggerCrtPowerOn(950); sim.activeStory = null; sim.modeDurationMs = randomBetweenMs(3 * 60 * 1000, 9 * 60 * 1000); sim.logLines = [];
-          AEGIS_TEMPLATES[pickVariation('aegis', AEGIS_TEMPLATES.length)].forEach((ln) => pushLog(ln, '#4dff5e', 'AEGIS'));
+          pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
         }
         if (!opts.silent && newMode !== 'ANOMALY' && newMode !== 'MATRIX_RAIN') playBlipTone(620, 0.05, 0.03);
       }
@@ -2269,7 +2450,7 @@
 
         if (sim.collapsePhase === 'NONE' && !sim.coldBootQueue && now >= sim.nextLineAt) {
           sim.nextLineAt = now + 1300 + Math.random() * 700;
-          if (sim.mode === 'AEGIS_84') pushLog(AEGIS_TEMPLATES[0][Math.floor(Math.random() * AEGIS_TEMPLATES[0].length)], '#4dff5e', 'AEGIS');
+          if (sim.mode === 'AEGIS_84') pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
           else if (sim.mode === 'TAPE_VAULT' && sim.activeStory) {
             const st = sim.activeStory;
             st.block += 256;
@@ -2667,7 +2848,7 @@
       /* ---------------------------------------------------------
          Settings Modal & Full Calibration Anchor Registry
       --------------------------------------------------------- */
-      let draftGames = [], draftVerifyPills = [], zipSearchTimer = null, zipSearchSeq = 0;
+      let draftGames = [], draftVerifyPills = [], zipSearchTimer = null, zipSearchSeq = 0, settingsOpenSeq = 0;
       function hideZipMatches() { zipMatchesEl.classList.remove('open'); zipMatchesEl.innerHTML = ''; }
 
       async function searchZipCandidates(query) {
@@ -2686,6 +2867,20 @@
       }
       zipCodeEl.addEventListener('input', () => { clearTimeout(zipSearchTimer); zipSearchTimer = setTimeout(() => searchZipCandidates(zipCodeEl.value), 250); });
 
+      function verifyDraftGames(openSeq) {
+        draftVerifyPills.forEach((pill, idx) => {
+          if (openSeq !== undefined && openSeq !== settingsOpenSeq) return;
+          const entry = draftGames[idx];
+          const hasName = !!(entry && String(entry.name || '').trim());
+          pill.className = hasName ? 'status-pill ok' : 'status-pill missing';
+          pill.textContent = hasName ? 'READY' : 'MISSING';
+        });
+        if (openSeq === undefined || openSeq === settingsOpenSeq) {
+          const validCount = draftGames.filter((g) => g && String(g.name || '').trim()).length;
+          settingsStatusEl.textContent = `Verified ${validCount} / ${draftGames.length} games.`;
+        }
+      }
+
       function renderGameRows() {
         gameRowsEl.innerHTML = ''; draftVerifyPills = [];
         draftGames.forEach((entry, idx) => {
@@ -2700,13 +2895,45 @@
         });
       }
 
-      function openSettingsModal() { draftGames = structuredClone(gameConfigs); curvedToggleEl.checked = !!cal.crtCurved; sfxToggleEl.checked = !!sfxEnabled; radarTimestampToggleEl.checked = cal.radarTimestampEnabled !== false; gpsEnabledEl.checked = locationConfig.gpsEnabled !== false; zipCodeEl.value = locationConfig.zip || ''; sceneOverrideEl.value = ''; renderGameRows(); settingsBackdropEl.classList.add('open'); }
-      function closeSettingsModal() { hideZipMatches(); settingsBackdropEl.classList.remove('open'); }
+      function openSettingsModal() {
+        const openSeq = ++settingsOpenSeq;
+        draftGames = structuredClone(gameConfigs);
+        curvedToggleEl.checked = !!cal.crtCurved;
+        sfxToggleEl.checked = !!sfxEnabled;
+        radarTimestampToggleEl.checked = cal.radarTimestampEnabled !== false;
+        gpsEnabledEl.checked = locationConfig.gpsEnabled !== false;
+        zipCodeEl.value = locationConfig.zip || '';
+        sceneOverrideEl.value = '';
+        renderGameRows();
+        settingsBackdropEl.classList.add('open');
+        verifyDraftGames(openSeq);
+      }
+      function closeSettingsModal() { ++settingsOpenSeq; hideZipMatches(); settingsBackdropEl.classList.remove('open'); }
       sceneOverrideEl.addEventListener('change', () => { const chosen = sceneOverrideEl.value; if (!chosen) return; closeSettingsModal(); if (chosen.startsWith('ANOMALY:')) setMode('ANOMALY', { forcedTag: chosen.slice(8) }); else setMode(chosen); });
       document.getElementById('btn-close-settings').addEventListener('click', closeSettingsModal);
       document.getElementById('btn-add-game').addEventListener('click', () => { draftGames.push({ name: '', type: 'png', url: '' }); renderGameRows(); });
-      document.getElementById('btn-save-games-json').addEventListener('click', () => { cal.crtCurved = !!curvedToggleEl.checked; cal.radarTimestampEnabled = !!radarTimestampToggleEl.checked; setSfxEnabled(!!sfxToggleEl.checked, { skipSave: true }); locationConfig.gpsEnabled = !!gpsEnabledEl.checked; locationConfig.zip = zipCodeEl.value.trim(); gameConfigs = draftGames.filter((g) => g.name.trim()); saveTerminalState(); closeSettingsModal(); });
-      document.getElementById('btn-verify-games').addEventListener('click', () => { draftVerifyPills.forEach((p) => { p.className = 'status-pill ok'; p.textContent = 'READY'; }); settingsStatusEl.textContent = 'List marked ready.'; });
+      document.getElementById('btn-save-games-json').addEventListener('click', () => {
+        const prevCurved = !!cal.crtCurved;
+        const prevSfx = !!sfxEnabled;
+        const prevGps = !!locationConfig.gpsEnabled;
+        const nextCurved = !!curvedToggleEl.checked;
+        const nextSfx = !!sfxToggleEl.checked;
+        const nextGps = !!gpsEnabledEl.checked;
+
+        cal.crtCurved = nextCurved;
+        cal.radarTimestampEnabled = !!radarTimestampToggleEl.checked;
+        setSfxEnabled(nextSfx, { skipSave: true });
+        locationConfig.gpsEnabled = nextGps;
+        locationConfig.zip = zipCodeEl.value.trim();
+        gameConfigs = draftGames.filter((g) => g.name.trim());
+        saveTerminalState();
+        closeSettingsModal();
+
+        if (prevCurved !== nextCurved) pushLog(`CRT CURVE -> ${nextCurved ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
+        if (prevSfx !== nextSfx) pushLog(`SOUND F/X -> ${nextSfx ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
+        if (!prevGps && nextGps) triggerPermissionGrantRecheck();
+      });
+      document.getElementById('btn-verify-games').addEventListener('click', () => verifyDraftGames());
       document.getElementById('btn-copy-games-json').addEventListener('click', () => { navigator.clipboard?.writeText(JSON.stringify(buildTerminalConfigPayload(), null, 2)).catch(() => {}); });
       document.getElementById('btn-download-games-json').addEventListener('click', () => { const blob = new Blob([JSON.stringify(buildTerminalConfigPayload(), null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'retro_terminal_config.json'; a.click(); });
       folderInputEl.addEventListener('change', (e) => { const files = Array.from(e.target.files || []); sessionBlobUrls.clear(); files.forEach((f) => sessionBlobUrls.set(f.name.toLowerCase(), URL.createObjectURL(f))); localSummaryEl.textContent = `Mounted ${files.length} local files.`; });
@@ -2796,10 +3023,21 @@
           if (hit) { selectedAnchorId = hit.id; draggingHandle = hit; updateCalHudReadout(); }
           return;
         }
-        if (Math.hypot(pt.x - hw.fontSwitch.cx, pt.y - hw.fontSwitch.cy) <= 30) { cal.terminalFont = cal.terminalFont === 'VT_TERM' ? 'COURIER' : 'VT_TERM'; saveCalibration(); }
-        else if (Math.hypot(pt.x - hw.scanSwitch.cx, pt.y - hw.scanSwitch.cy) <= 30) { cal.crtScanlines = !cal.crtScanlines; saveCalibration(); }
-        else if (Math.hypot(pt.x - hw.sfxSwitch.cx, pt.y - hw.sfxSwitch.cy) <= 36) setSfxEnabled(!sfxEnabled);
-        else if (Math.hypot(pt.x - hw.keyhole.cx, pt.y - hw.keyhole.cy) <= 30) openSettingsModal();
+        if (Math.hypot(pt.x - hw.fontSwitch.cx, pt.y - hw.fontSwitch.cy) <= 30) {
+          cal.terminalFont = cal.terminalFont === 'VT_TERM' ? 'COURIER' : 'VT_TERM';
+          saveCalibration();
+          pushLog(`FONT SWITCH -> ${cal.terminalFont}`, '#5ce8ff', 'HW');
+        } else if (Math.hypot(pt.x - hw.scanSwitch.cx, pt.y - hw.scanSwitch.cy) <= 30) {
+          cal.crtScanlines = !cal.crtScanlines;
+          saveCalibration();
+          pushLog(`CRT SCANLINES -> ${cal.crtScanlines ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
+        } else if (Math.hypot(pt.x - hw.sfxSwitch.cx, pt.y - hw.sfxSwitch.cy) <= 36) {
+          const nextSfx = !sfxEnabled;
+          setSfxEnabled(nextSfx);
+          pushLog(`SOUND F/X -> ${nextSfx ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
+        } else if (Math.hypot(pt.x - hw.keyhole.cx, pt.y - hw.keyhole.cy) <= 30) {
+          openSettingsModal();
+        }
       });
 
       window.addEventListener('mousemove', (e) => {
