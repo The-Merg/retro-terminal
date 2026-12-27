@@ -1701,17 +1701,6 @@
         airspace: ''
       };
 
-      function getWorkerHostLabel() {
-        if (!openSkyConfig || !openSkyConfig.connected || !openSkyConfig.workerUrl) {
-          return '';
-        }
-        try {
-          return new URL(openSkyConfig.workerUrl).host;
-        } catch (_) {
-          return openSkyConfig.workerUrl;
-        }
-      }
-
       function syncTelemetryStatusLog(reason = 'UPDATE', opts = {}) {
         const gpsEnabled = locationConfig.gpsEnabled !== false;
         const gpsStatus = gpsEnabled ? (locationConfig.status || 'SCANNING') : 'DISABLED';
@@ -1729,35 +1718,36 @@
 
         const hasWorker = !!(openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl);
         const proxyKey = hasWorker
-          ? `CONNECTED|${getWorkerHostLabel()}|${openSkyConfig.apiKey ? 'KEY' : 'NOKEY'}`
+          ? `CONNECTED|${openSkyConfig.apiKey ? 'KEY' : 'NOKEY'}`
           : `DISCONNECTED|${locationConfig.simulateAirspace ? 'SIM' : 'OFFLINE'}`;
 
         if (opts.force || proxyKey !== lastTelemetryStatus.proxy) {
           lastTelemetryStatus.proxy = proxyKey;
           if (hasWorker) {
             pushLog(
-              `AIRSPACE PROXY: CONNECTED // ${getWorkerHostLabel()} (${openSkyConfig.apiKey ? 'KEY SET' : 'NO KEY'})`,
+              `AIRSPACE PROXY: CONNECTED (${openSkyConfig.apiKey ? 'KEY SET' : 'NO KEY'})`,
               '#4dff5e',
               'AIR'
             );
           } else {
             pushLog(
               locationConfig.simulateAirspace
-                ? 'AIRSPACE PROXY: DISCONNECTED // SIM FALLBACK ARMED'
-                : 'AIRSPACE PROXY: DISCONNECTED // OFFLINE',
+                ? 'AIRSPACE PROXY: DISCONNECTED // SIM FALLBACK'
+                : 'AIRSPACE PROXY: DISCONNECTED',
               '#ffbe3b',
               'AIR'
             );
           }
         }
 
-        const airMode = getAirspaceModeLabel();
+        const rawAirMode = getAirspaceModeLabel();
+        const airMode = (sim.flightSource === 'NONE' && hasWorker) ? 'PENDING' : rawAirMode;
         const airKey = `${airMode}|${sim.liveFlights.length}`;
         if (opts.force || airKey !== lastTelemetryStatus.airspace) {
           lastTelemetryStatus.airspace = airKey;
           pushLog(
             `AIRSPACE FEED: ${airMode} (${sim.liveFlights.length} TRACKS)`,
-            airMode === 'LIVE' ? '#4dff5e' : (airMode === 'SIM' ? '#ffbe3b' : '#5ce8ff'),
+            airMode === 'LIVE' ? '#4dff5e' : (airMode === 'PENDING' ? '#5ce8ff' : (airMode === 'SIM' ? '#ffbe3b' : '#5ce8ff')),
             'AIR'
           );
         }
@@ -2240,7 +2230,7 @@
 
       setupGeolocationPermissionListener();
       pollWeatherForActiveLocation().then(() => {
-        setTimeout(() => { if (!document.hidden) pollOverheadAirspace(false); }, 4500);
+        setTimeout(() => { if (!document.hidden) pollOverheadAirspace(false); }, 1200);
       });
       setInterval(() => { if (!document.hidden) pollWeatherForActiveLocation(); }, 10 * 60 * 1000);
       setInterval(() => { if (!document.hidden) pollOverheadAirspace(false); }, 45 * 1000);
