@@ -470,6 +470,7 @@
     (function () {
       'use strict';
 
+      const APP_VERSION = 'v1.40';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2825,7 +2826,17 @@
         const ts = cal.textSafe, safeW = Math.max(240, ts.w - Math.max(9, ((cal.crtArcs.right || 12) + 12) * 0.5));
         crtCtx.fillStyle = bootP !== null ? '#5ce8ff' : (sim.brownoutActive ? '#ffbe3b' : '#4dff5e'); crtCtx.font = getTerminalFontString(20, true);
         const modeTitle = bootP !== null ? 'COLD BOOT // SUBSYSTEM SELF-TEST' : (sim.activeStory ? sim.activeStory.title : 'AEGIS-84 TELEMETRY CONSOLE');
-        crtCtx.fillText(wrapLinesToWidth(crtCtx, modeTitle, safeW)[0] || modeTitle, ts.x, ts.y + 22);
+        const renderedTitle = wrapLinesToWidth(crtCtx, modeTitle, safeW)[0] || modeTitle;
+        crtCtx.textAlign = 'left';
+        crtCtx.fillText(renderedTitle, ts.x, ts.y + 22);
+        if (renderedTitle === 'AEGIS-84 TELEMETRY CONSOLE') {
+          crtCtx.save();
+          crtCtx.font = getTerminalFontString(16, false);
+          crtCtx.fillStyle = 'rgba(92, 232, 255, 0.72)';
+          crtCtx.textAlign = 'right';
+          crtCtx.fillText(APP_VERSION, ts.x + safeW, ts.y + 22);
+          crtCtx.restore();
+        }
         crtCtx.strokeStyle = 'rgba(77, 255, 94, 0.25)'; crtCtx.lineWidth = 1.5; crtCtx.beginPath(); crtCtx.moveTo(ts.x, ts.y + 34); crtCtx.lineTo(ts.x + safeW, ts.y + 34); crtCtx.stroke();
 
         if (sim.mode === 'MATRIX_RAIN' && sim.matrixRain && (sim.matrixRain.phase === 'RAIN' || sim.matrixRain.phase === 'TRACE_LOCK')) {
