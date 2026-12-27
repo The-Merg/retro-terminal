@@ -470,7 +470,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.44';
+      const APP_VERSION = 'v1.46';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -1902,7 +1902,7 @@
       --------------------------------------------------------- */
       const liveRadar = {
         host: '', framePath: '', fetchedAt: 0, lastKey: '', status: 'IDLE', lastFallbackLogAt: 0,
-        sourceMode: 'LOCAL', sourceLabel: 'LOCAL', fallbackNote: '', lastLoggedSourceKey: '',
+        sourceMode: 'LOCAL', sourceLabel: 'LOCAL', sourceZoom: 7, fallbackNote: '', lastLoggedSourceKey: '', lastLoopWrapLoggedAt: 0,
         tiles: new Map(), frames: [], frameIdx: 0, lastStepAt: 0, composite: document.createElement('canvas')
       };
       liveRadar.composite.width = 256; liveRadar.composite.height = 256;
@@ -2071,7 +2071,7 @@
           liveRadar.host = data.host; liveRadar.framePath = latest.path; liveRadar.lastKey = frameKey; liveRadar.fetchedAt = now;
 
           let builtFrames = await buildRainViewerFramesAt(data.host, recentFrames, locationConfig.lat, locationConfig.lon, z);
-          let sourceMode = 'LOCAL', sourceLabel = 'LOCAL', fallbackNote = '';
+          let sourceMode = 'LOCAL', sourceLabel = 'LOCAL', sourceZoom = z, fallbackNote = '';
 
           if (!builtFrames.length) {
             for (const spot of STORM_HOTSPOTS) {
@@ -2080,6 +2080,7 @@
                 builtFrames = spotFrames;
                 sourceMode = 'HOTSPOT';
                 sourceLabel = spot.code;
+                sourceZoom = 6;
                 fallbackNote = 'LOCAL CLEAR';
                 break;
               }
@@ -2092,6 +2093,7 @@
               builtFrames = alt.frames;
               sourceMode = 'ALT-SRC';
               sourceLabel = alt.code;
+              sourceZoom = 6;
               fallbackNote = 'NO RAINVIEWER ECHO';
             }
           }
@@ -2103,11 +2105,15 @@
           liveRadar.lastStepAt = now;
           liveRadar.sourceMode = sourceMode;
           liveRadar.sourceLabel = sourceLabel;
+          liveRadar.sourceZoom = sourceZoom;
           liveRadar.fallbackNote = fallbackNote;
           radarCompCtx.clearRect(0, 0, 256, 256);
           radarCompCtx.drawImage(builtFrames[builtFrames.length - 1].canvas, 0, 0);
           liveRadar.status = 'READY';
           logRadarSourceChange(sourceMode, sourceLabel, fallbackNote);
+          const newestTime = builtFrames[builtFrames.length - 1]?.time || 0;
+          const ageLabel = newestTime ? formatRadarFrameStamp(newestTime, now) : 'LIVE';
+          pushLog(`RADAR FRAMES: ${builtFrames.length} @ Z${sourceZoom} // ${ageLabel}`, '#5ce8ff', 'WX');
         } catch (_) {
           const alt = await tryAlternateRadarSource(Math.floor(now / 1000));
           if (alt && alt.frames.length) {
@@ -2161,7 +2167,16 @@
             if (!res.ok) throw new Error('wx');
             const cur = (await res.json()).current || {};
             const tempF = Math.round(cur.temperature_2m ?? 44), gustKt = Math.round(cur.wind_gusts_10m ?? 14), pressureHpa = Math.round(cur.surface_pressure ?? 1016), code = Number(cur.weather_code ?? 1);
+            const prevWx = sim.liveWx || {};
+            const hasPrevWx = Number.isFinite(prevWx.pressureHpa) && Number.isFinite(prevWx.gustKt);
+            const baroDelta = hasPrevWx ? (pressureHpa - prevWx.pressureHpa) : 0;
+            const gustDelta = hasPrevWx ? (gustKt - prevWx.gustKt) : 0;
             sim.liveWx = { tempF, gustKt, pressureHpa, weatherCode: code, condition: code >= 95 ? 'THUNDERSTORM' : code >= 61 ? 'PRECIPITATION' : code >= 3 ? 'OVERCAST' : 'CLEAR/FAIR', stormCells: buildStormCellsFromWeather(gustKt, pressureHpa, code) };
+            if (sim.mode === 'NWS_BUCKHALL' && hasPrevWx && (Math.abs(baroDelta) >= 2 || Math.abs(gustDelta) >= 5)) {
+              const baroSign = baroDelta >= 0 ? '+' : '';
+              const gustSign = gustDelta >= 0 ? '+' : '';
+              pushLog(`WX DELTA: BARO ${baroSign}${baroDelta} hPa · GUST ${gustSign}${gustDelta} KT`, '#ffbe3b', 'WX');
+            }
             if (sim.mode === 'NWS_BUCKHALL' && sim.activeStory) sim.activeStory.title = buildLiveWxTitle(sim.liveWx);
             pollLiveRadarTiles(opts.forceRadar === true);
           } catch (_) {
@@ -2812,7 +2827,13 @@
         }
 
         if (liveRadar.frames.length > 1 && now - liveRadar.lastStepAt >= Math.max(500, Math.round(15000 / liveRadar.frames.length))) {
-          liveRadar.lastStepAt = now; liveRadar.frameIdx = (liveRadar.frameIdx + 1) % liveRadar.frames.length;
+          const prevIdx = liveRadar.frameIdx;
+          liveRadar.lastStepAt = now;
+          liveRadar.frameIdx = (liveRadar.frameIdx + 1) % liveRadar.frames.length;
+          if (sim.mode === 'NWS_BUCKHALL' && prevIdx === liveRadar.frames.length - 1 && liveRadar.frameIdx === 0 && now - liveRadar.lastLoopWrapLoggedAt > 45000) {
+            liveRadar.lastLoopWrapLoggedAt = now;
+            pushLog(`RADAR LOOP: ${liveRadar.frames.length} FRAMES RECYCLED (${liveRadar.sourceMode}:${liveRadar.sourceLabel})`, '#5ce8ff', 'WX');
+          }
         }
         const bootP = getColdBootProgress(now);
         const pwrScale = bootP !== null ? Math.max(0.15, bootP) : (sim.brownoutActive ? Math.max(0.15, 1 - sim.drainProgress * 0.75) : 1);
@@ -2978,14 +2999,12 @@
         crtCtx.save(); crtCtx.globalAlpha = Math.max(0.08, computeBrownoutDimFactor(now));
         const ts = cal.textSafe, safeW = Math.max(240, ts.w - Math.max(9, ((cal.crtArcs.right || 12) + 12) * 0.5));
         crtCtx.fillStyle = bootP !== null ? '#5ce8ff' : (sim.brownoutActive ? '#ffbe3b' : '#4dff5e'); crtCtx.font = getTerminalFontString(20, true);
-        const radarSourceTag = liveRadar.status === 'READY'
-          ? (liveRadar.sourceMode === 'LOCAL' ? 'RAINVIEWER LOCAL' : `RAINVIEWER ${liveRadar.sourceMode}:${liveRadar.sourceLabel}`)
-          : (liveRadar.status === 'CACHED' ? `RAINVIEWER CACHED:${liveRadar.sourceLabel || 'LOCAL'}` : 'SYNTHETIC FALLBACK');
+        const compactRadarTag = liveRadar.status === 'READY'
+          ? (liveRadar.sourceMode === 'LOCAL' ? 'RV:LOCAL' : `${liveRadar.sourceMode}:${liveRadar.sourceLabel}`)
+          : (liveRadar.status === 'CACHED' ? `CACHED:${liveRadar.sourceLabel || 'LOCAL'}` : 'SYNTH');
         const rawModeTitle = bootP !== null
           ? 'COLD BOOT // SUBSYSTEM SELF-TEST'
-          : (sim.mode === 'NWS_BUCKHALL'
-            ? `${buildLiveWxTitle(sim.liveWx)} [${radarSourceTag}]`
-            : (sim.activeStory ? sim.activeStory.title : 'AEGIS-84 TELEMETRY CONSOLE'));
+          : (sim.activeStory ? sim.activeStory.title : 'AEGIS-84 TELEMETRY CONSOLE');
         const modeTitle = rawModeTitle;
         const renderedTitle = wrapLinesToWidth(crtCtx, modeTitle, safeW)[0] || modeTitle;
         crtCtx.textAlign = 'left';
@@ -2996,6 +3015,13 @@
           crtCtx.fillStyle = '#4dff5e';
           crtCtx.textAlign = 'right';
           crtCtx.fillText(APP_VERSION, ts.x + safeW, ts.y + 22);
+          crtCtx.restore();
+        } else if (sim.mode === 'NWS_BUCKHALL') {
+          crtCtx.save();
+          crtCtx.font = getTerminalFontString(16, true);
+          crtCtx.fillStyle = liveRadar.sourceMode === 'LOCAL' ? '#5ce8ff' : '#ffbe3b';
+          crtCtx.textAlign = 'right';
+          crtCtx.fillText(`[${compactRadarTag}]`, ts.x + safeW, ts.y + 22);
           crtCtx.restore();
         }
         crtCtx.strokeStyle = 'rgba(77, 255, 94, 0.25)'; crtCtx.lineWidth = 1.5; crtCtx.beginPath(); crtCtx.moveTo(ts.x, ts.y + 34); crtCtx.lineTo(ts.x + safeW, ts.y + 34); crtCtx.stroke();
