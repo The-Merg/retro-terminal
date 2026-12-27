@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.59';
+      const APP_VERSION = 'v1.60';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2966,7 +2966,7 @@
           if (wasOff) triggerCrtPowerOn(950);
           const prof = pickBootProfile();
           const bootHoldMs = randomBetweenMs(2200, 5000);
-          const barStyles = ['SOLID', 'BLOCKS', 'THIN_LINES'];
+          const barStyles = ['SOLID', 'BLOCKS', 'THIN_LINES', 'PIXEL_LINES'];
           const progressBarStyle = barStyles[pickVariation('initial_boot_bar_style', barStyles.length)];
           const bootScopeStyles = ['CAL_SWEEP', 'LOCK_FLASH'];
           const bootScopeStyle = bootScopeStyles[pickVariation('initial_boot_scope_style', bootScopeStyles.length)];
@@ -3499,6 +3499,14 @@
               crtCtx.fillStyle = l < litCount ? '#4dff5e' : 'rgba(77, 255, 94, 0.18)';
               crtCtx.fillRect(lx, innerY, lw, innerH);
             }
+          } else if (barStyle === 'PIXEL_LINES') {
+            const fillW = Math.max(0, Math.round(innerW * p));
+            const endX = innerX + fillW;
+            crtCtx.fillStyle = '#4dff5e';
+            for (let lx = innerX; lx < endX; lx += 3) {
+              const lw = Math.min(2, endX - lx);
+              if (lw > 0) crtCtx.fillRect(lx, innerY, lw, innerH);
+            }
           } else {
             const fillW = Math.max(4, Math.round(innerW * p));
             crtCtx.fillRect(innerX, innerY, fillW, innerH);
@@ -3679,6 +3687,31 @@
             if (bootP === null && !sim.brownoutActive && sim.ledStates.INTRUSION && (Math.floor(now / 160) % 2 === 0)) drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 1.0);
             return;
           }
+          if (bootP !== null) {
+            if (led.id === 'POWER' && bootP > 0.05) { drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 0.95); return; }
+            if (bootP >= 0.72) { drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 0.75 + (bootP - 0.72) * 0.8); return; }
+            if (idx === chaseIdx % cal.leds.length || idx === (chaseIdx - 1 + cal.leds.length) % cal.leds.length) drawRealisticLed(rackCtx, led.x, led.y, led.r, '255, 190, 59', 0.95);
+            return;
+          }
+          let lit = led.id === 'POWER' || led.id === 'SYS_CHK' || ((Math.floor(now / 550) + idx) % 3 !== 0) || (led.id === 'BUFFER' && sim.ledStates.BUFFER);
+          let intensity = 0.9;
+          if (sim.brownoutActive) {
+            if (led.id !== 'POWER' && (env.erratic || Math.random() < env.dp * (st.flickerProfile === 'HEAVY' ? 0.72 : 0.52) * 0.12)) lit = false;
+            intensity = env.factor * (0.72 + 0.28 * env.sagWave);
+          }
+          if (lit) drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, intensity);
+        });
+
+        if (cal.gpsLed) {
+          if (bootP !== null) {
+            if (bootP > 0.45) drawRealisticLed(rackCtx, cal.gpsLed.x, cal.gpsLed.y, cal.gpsLed.r, bootP > 0.82 && locationConfig.status === 'LOCKED' ? '77, 255, 94' : '255, 190, 59', Math.min(1, (bootP - 0.45) * 2.2));
+          } else {
+            drawRealisticLed(rackCtx, cal.gpsLed.x, cal.gpsLed.y, cal.gpsLed.r, sim.brownoutActive ? '255, 190, 59' : (locationConfig.status === 'LOCKED' ? '77, 255, 94' : '255, 190, 59'), sim.brownoutActive ? env.factor * (env.erratic ? 0.35 : 0.8) : 0.85);
+          }
+        }
+
+        const sc = cal.scope, clipR = Math.max(20, sc.clipR || sc.r || 126);
+        rackCtx.save(); rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR, 0, Math.PI * 2); rackCtx.clip();
           if (bootInitP !== null && sim.bootState) {
           const scopeStyle = sim.bootState.bootScopeStyle || 'CAL_SWEEP';
           if (scopeStyle === 'LOCK_FLASH') {
@@ -3809,31 +3842,6 @@
             rackCtx.stroke();
           }
         } else if (bootP !== null) {
-            if (led.id === 'POWER' && bootP > 0.05) { drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 0.95); return; }
-            if (bootP >= 0.72) { drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 0.75 + (bootP - 0.72) * 0.8); return; }
-            if (idx === chaseIdx % cal.leds.length || idx === (chaseIdx - 1 + cal.leds.length) % cal.leds.length) drawRealisticLed(rackCtx, led.x, led.y, led.r, '255, 190, 59', 0.95);
-            return;
-          }
-          let lit = led.id === 'POWER' || led.id === 'SYS_CHK' || ((Math.floor(now / 550) + idx) % 3 !== 0) || (led.id === 'BUFFER' && sim.ledStates.BUFFER);
-          let intensity = 0.9;
-          if (sim.brownoutActive) {
-            if (led.id !== 'POWER' && (env.erratic || Math.random() < env.dp * (st.flickerProfile === 'HEAVY' ? 0.72 : 0.52) * 0.12)) lit = false;
-            intensity = env.factor * (0.72 + 0.28 * env.sagWave);
-          }
-          if (lit) drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, intensity);
-        });
-
-        if (cal.gpsLed) {
-          if (bootP !== null) {
-            if (bootP > 0.45) drawRealisticLed(rackCtx, cal.gpsLed.x, cal.gpsLed.y, cal.gpsLed.r, bootP > 0.82 && locationConfig.status === 'LOCKED' ? '77, 255, 94' : '255, 190, 59', Math.min(1, (bootP - 0.45) * 2.2));
-          } else {
-            drawRealisticLed(rackCtx, cal.gpsLed.x, cal.gpsLed.y, cal.gpsLed.r, sim.brownoutActive ? '255, 190, 59' : (locationConfig.status === 'LOCKED' ? '77, 255, 94' : '255, 190, 59'), sim.brownoutActive ? env.factor * (env.erratic ? 0.35 : 0.8) : 0.85);
-          }
-        }
-
-        const sc = cal.scope, clipR = Math.max(20, sc.clipR || sc.r || 126);
-        rackCtx.save(); rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR, 0, Math.PI * 2); rackCtx.clip();
-        if (bootP !== null) {
           const spanR = clipR * Math.min(1, bootP * 1.35), amp = 34 * Math.pow(bootP, 1.6);
           rackCtx.globalAlpha = Math.max(0.25, bootP); rackCtx.strokeStyle = bootP < 0.7 ? '#ffbe3b' : '#4dff5e'; rackCtx.lineWidth = 2.2; rackCtx.beginPath();
           for (let x = -spanR; x <= spanR; x += 4) { const norm = spanR > 0 ? x / spanR : 0, y = Math.sin(norm * Math.PI * 4 + now * 0.008) * amp * Math.cos(norm * Math.PI * 0.5); if (x === -spanR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y); }
