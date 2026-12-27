@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.60';
+      const APP_VERSION = 'v1.61';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2931,9 +2931,9 @@
           sim.ledStates.INTRUSION = sc.tag === 'SEC-OPS';
           applyAnomalyLogHeader(ev, !!opts.silent);
         } else if (newMode === 'TAPE_VAULT') {
-          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 36000; sim.logLines = []; sim.ledStates.BUFFER = true;
-          sim.activeStory = { title: 'TAPE VAULT // REEL-TO-REEL ARCHIVE', clockCode: pickSceneClockCode('TAPE_VAULT', null), reelIdx: 0, block: 1024 };
-          pushLog('TRANSPORT: PLAY // REEL-01 MOUNTED (38.1 CM/S)', '#5ce8ff', 'TAPE');
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 42000; sim.logLines = []; sim.ledStates.BUFFER = true;
+          sim.activeStory = { title: 'TAPE VAULT // REEL-TO-REEL ARCHIVE', clockCode: pickSceneClockCode('TAPE_VAULT', null), reelIdx: 0, block: 1024, activeTapeLabel: 'TAPE-01' };
+          pushLog('TRANSPORT: PLAY // TAPE-01 MOUNTED (38.1 CM/S)', '#5ce8ff', 'TAPE');
         } else if (newMode === 'HAM_DX') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 36000; sim.logLines = [];
           sim.activeStory = { title: 'HAM DX // SHORTWAVE IONOSPHERE SCAN', clockCode: pickSceneClockCode('HAM_DX', null) };
@@ -3145,8 +3145,10 @@
           sim.nextLineAt = now + 1300 + Math.random() * 700;
           if (sim.mode === 'AEGIS_84') pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
           else if (sim.mode === 'TAPE_VAULT' && sim.activeStory) {
+            sim.nextLineAt = now + 2600 + Math.random() * 1400;
             const st = sim.activeStory; st.block += 256;
             const line = TAPE_REELS[st.reelIdx % TAPE_REELS.length]; st.reelIdx++;
+            st.activeTapeLabel = line.split(' ')[0] || 'TAPE-01';
             pushLog(`BLK ${st.block} // ${line}`, line.includes('WARN') || line.includes('RETRY') ? '#ffbe3b' : '#4dff5e', 'TAPE');
           }
           else if (sim.mode === 'HAM_DX') pushLog(HAM_BEACONS[Math.floor(Math.random() * HAM_BEACONS.length)], '#5ce8ff', 'DX');
@@ -3163,7 +3165,9 @@
               st.holdPhase = false;
             }
             const ln = pickNextRangeHoldLine(st.tMinusSec);
-            const col = ln.includes('HOLD') || ln.includes('RECYCLING') ? '#ffbe3b' : (ln.includes('REDLINE') ? '#ff5544' : '#4dff5e');
+            if (ln.includes('HOLD') || ln.includes('RECYCLING')) st.holdPhase = true;
+            else if (ln.includes('HOLD RELEASE') || ln.includes('GO') || ln.includes('TERMINAL COUNT')) st.holdPhase = false;
+            const col = st.holdPhase ? '#ffbe3b' : (ln.includes('REDLINE') ? '#ff5544' : '#4dff5e');
             pushLog(ln, col, 'RNG');
           }
         }
@@ -3417,13 +3421,21 @@
         if (sim.mode === 'MATRIX_RAIN' && sim.matrixRain && (sim.matrixRain.phase === 'RAIN' || sim.matrixRain.phase === 'TRACE_LOCK')) {
           renderMatrixRainLayer(crtCtx, sim.matrixRain, ts, ts.w, now);
         } else if (sim.mode === 'VECTOR_SCOPE' && sim.activeStory) {
-          const cx = ts.x + ts.w * 0.5, cy = ts.y + 56 + (ts.h - 56) * 0.5, rad = Math.min(ts.w, ts.h - 70) * 0.36, ph = sim.activeStory.phase || 0;
-          crtCtx.strokeStyle = '#5ce8ff'; crtCtx.lineWidth = 2.4; crtCtx.beginPath();
-          for (let t = 0; t <= Math.PI * 2 + 0.05; t += 0.03) {
-            const x = cx + Math.sin(3 * t + ph) * rad, y = cy + Math.sin(4 * t) * rad;
-            if (t === 0) crtCtx.moveTo(x, y); else crtCtx.lineTo(x, y);
-          }
-          crtCtx.stroke();
+          const ph = sim.activeStory.phase || 0;
+          const deg = Math.round(((ph * 180) / Math.PI) % 360);
+          crtCtx.font = getTerminalFontString(20, false);
+          const rows = [
+            `MODE      : XY LISSAJOUS // 3:4 HARMONIC LOCK`,
+            `PHASE     : ${String((deg + 360) % 360).padStart(3, '0')} DEG`,
+            `X-AXIS    : 3.00 KHZ SINE // 1.00 VPP`,
+            `Y-AXIS    : 4.00 KHZ SINE // 1.00 VPP`,
+            `LOCK      : SCOPE VECTOR ACTIVE`,
+            `JITTER    : < 0.04% RMS`
+          ];
+          rows.forEach((ln, idx) => {
+            crtCtx.fillStyle = idx === 4 ? '#4dff5e' : '#5ce8ff';
+            crtCtx.fillText(ln, ts.x + 12, ts.y + 84 + idx * 42);
+          });
         } else if (sim.mode === 'TELETEXT_MAG' && sim.activeStory) {
           const pg = TELETEXT_PAGES[(sim.activeStory.pageIdx || 0) % TELETEXT_PAGES.length];
           crtCtx.fillStyle = '#ffbe3b'; crtCtx.fillRect(ts.x, ts.y + 56, 140, 34);
@@ -3671,8 +3683,11 @@
           if (bootInitP !== null && sim.bootState) {
             const style = sim.bootState.ledStyle;
             const total = cal.leds.length;
+            const isHolding = bootInitP >= 1;
             let lit = false;
-            if (style === 'CHASE') {
+            if (isHolding) {
+              lit = led.id === 'POWER' || led.id === 'SYS_CHK' || ((Math.floor(now / 420) + idx) % 3 !== 0);
+            } else if (style === 'CHASE') {
               const pos = Math.floor(bootInitP * total * 2.2) % total;
               lit = idx === pos || idx === (pos + total - 1) % total || bootInitP > 0.92;
             } else if (style === 'BANK_FILL') {
@@ -3680,7 +3695,7 @@
             } else {
               lit = (idx % 2 === Math.floor(now / 190) % 2) || bootInitP > 0.85;
             }
-            if (lit) drawRealisticLed(rackCtx, led.x, led.y, led.r, bootInitP > 0.88 ? led.color : '255, 190, 59', 0.95);
+            if (lit) drawRealisticLed(rackCtx, led.x, led.y, led.r, (isHolding || bootInitP > 0.88) ? led.color : '255, 190, 59', 0.95);
             return;
           }
           if (led.id === 'INTRUSION') {
@@ -3712,20 +3727,25 @@
 
         const sc = cal.scope, clipR = Math.max(20, sc.clipR || sc.r || 126);
         rackCtx.save(); rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR, 0, Math.PI * 2); rackCtx.clip();
-          if (bootInitP !== null && sim.bootState) {
+        if (bootInitP !== null && sim.bootState) {
           const scopeStyle = sim.bootState.bootScopeStyle || 'CAL_SWEEP';
-          if (scopeStyle === 'LOCK_FLASH') {
+          if (bootInitP >= 1) {
+            rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.32)';
+            [0.35, 0.7, 0.96].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
+            const ang = now * 0.0028;
+            rackCtx.strokeStyle = '#4dff5e';
+            rackCtx.lineWidth = 2.2;
+            rackCtx.beginPath();
+            rackCtx.moveTo(sc.cx, sc.cy);
+            rackCtx.lineTo(sc.cx + Math.cos(ang) * clipR * 0.92, sc.cy + Math.sin(ang) * clipR * 0.92);
+            rackCtx.stroke();
+          } else if (scopeStyle === 'LOCK_FLASH') {
             const pulseR = clipR * (0.18 + 0.72 * ((bootInitP * 2.2) % 1));
             rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.30)';
             [0.32, 0.64, 0.94].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
-            rackCtx.strokeStyle = bootInitP >= 0.99 ? '#4dff5e' : '#5ce8ff';
-            rackCtx.lineWidth = bootInitP >= 0.99 ? 3.0 : 2.0;
-            rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, bootInitP >= 0.99 ? clipR * 0.92 : pulseR, 0, Math.PI * 2); rackCtx.stroke();
-            if (bootInitP >= 0.98) {
-              const flashAlpha = Math.max(0, 0.35 * (0.5 + 0.5 * Math.sin(now * 0.015)));
-              rackCtx.fillStyle = `rgba(77, 255, 94, ${flashAlpha.toFixed(3)})`;
-              rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * 0.92, 0, Math.PI * 2); rackCtx.fill();
-            }
+            rackCtx.strokeStyle = '#5ce8ff';
+            rackCtx.lineWidth = 2.0;
+            rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, pulseR, 0, Math.PI * 2); rackCtx.stroke();
           } else {
             const ang = bootInitP * Math.PI * 6;
             rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.35)';
@@ -3759,16 +3779,33 @@
           }
           rackCtx.stroke();
         } else if (sim.mode === 'PACKET_NODE') {
-          rackCtx.strokeStyle = 'rgba(77,255,94,0.35)'; rackCtx.beginPath(); rackCtx.moveTo(sc.cx - clipR, sc.cy + 16); rackCtx.lineTo(sc.cx + clipR, sc.cy + 16); rackCtx.stroke();
+          rackCtx.strokeStyle = 'rgba(77,255,94,0.35)'; rackCtx.beginPath(); rackCtx.moveTo(sc.cx - clipR, sc.cy); rackCtx.lineTo(sc.cx + clipR, sc.cy); rackCtx.stroke();
           rackCtx.strokeStyle = '#4dff5e'; rackCtx.lineWidth = 2; rackCtx.beginPath();
           for (let x = -clipR; x <= clipR; x += 6) {
-            const spike = Math.sin(x * 0.18 + now * 0.018) > 0.72 ? -Math.abs(Math.sin(x * 0.5 + now * 0.03)) * 58 : 0;
-            if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + 16 + spike); else rackCtx.lineTo(sc.cx + x, sc.cy + 16 + spike);
+            const spike = Math.sin(x * 0.18 + now * 0.018) > 0.72 ? -Math.abs(Math.sin(x * 0.5 + now * 0.03)) * 54 : 0;
+            if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + spike); else rackCtx.lineTo(sc.cx + x, sc.cy + spike);
           }
           rackCtx.stroke();
         } else if (sim.mode === 'TAPE_VAULT') {
           const rot = now * 0.0022;
-          [-38, 38].forEach((ox, idx) => {
+          const tapeLbl = (sim.activeStory && sim.activeStory.activeTapeLabel) || 'TAPE-01';
+          rackCtx.font = 'bold 11px "Courier New", monospace';
+          rackCtx.fillStyle = '#9effab';
+          rackCtx.textAlign = 'center';
+          rackCtx.fillText(tapeLbl, sc.cx, sc.cy - 48);
+          rackCtx.textAlign = 'left';
+          // Magnetic tape path looping around the two separated reels
+          rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.72)';
+          rackCtx.lineWidth = 2;
+          rackCtx.beginPath();
+          rackCtx.moveTo(sc.cx - 48, sc.cy - 28);
+          rackCtx.lineTo(sc.cx + 48, sc.cy - 28);
+          rackCtx.moveTo(sc.cx - 48, sc.cy + 28);
+          rackCtx.lineTo(sc.cx - 18, sc.cy + 40);
+          rackCtx.lineTo(sc.cx + 18, sc.cy + 40);
+          rackCtx.lineTo(sc.cx + 48, sc.cy + 28);
+          rackCtx.stroke();
+          [-48, 48].forEach((ox, idx) => {
             const rx = sc.cx + ox, ry = sc.cy, dir = idx === 0 ? 1 : -1;
             rackCtx.strokeStyle = '#5ce8ff'; rackCtx.lineWidth = 2;
             rackCtx.beginPath(); rackCtx.arc(rx, ry, 28, 0, Math.PI * 2); rackCtx.stroke();
@@ -3849,10 +3886,22 @@
         } else if (sim.mode === 'SUB_SONAR') {
           rackCtx.strokeStyle = 'rgba(92,232,255,0.38)'; [0.33, 0.66, 0.95].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
           rackCtx.strokeStyle = '#5ce8ff'; rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, ((now * 0.045) % clipR), 0, Math.PI * 2); rackCtx.stroke();
+          const subLabels = ['SSN-774', 'SSBN-73', 'SSK-21', 'MERCH-9', 'BIO-POD', 'TRAWL-4', 'ESCORT2', 'UNK-SUB'];
+          const contacts = sim.liveFlights.length ? sim.liveFlights : [];
+          contacts.forEach((f, idx) => {
+            const dist = clipR * (0.22 + (f.distRatio || 0.4) * 0.68);
+            const bx = sc.cx + Math.cos(f.angleRad || 0) * dist;
+            const by = sc.cy + Math.sin(f.angleRad || 0) * dist;
+            const isBogey = !!f.bogey;
+            rackCtx.fillStyle = isBogey ? '#ff4433' : '#5ce8ff';
+            rackCtx.beginPath(); rackCtx.arc(bx, by, 4, 0, Math.PI * 2); rackCtx.fill();
+            rackCtx.font = 'bold 10px "Courier New", monospace';
+            rackCtx.fillText(subLabels[idx % subLabels.length], bx + 7, by + 3);
+          });
         } else if (sim.mode === 'HAM_DX') {
           const dX = Math.sin(now * 0.0014) * 44;
           rackCtx.strokeStyle = '#5ce8ff'; rackCtx.lineWidth = 2; rackCtx.beginPath();
-          for (let x = -clipR; x <= clipR; x += 3) { const y = 18 - Math.exp(-Math.pow((x - dX) / 14, 2)) * 68; if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y); }
+          for (let x = -clipR; x <= clipR; x += 3) { const y = -Math.exp(-Math.pow((x - dX) / 14, 2)) * 64; if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y); }
           rackCtx.stroke();
         } else if (sim.mode === 'NWS_BUCKHALL') {
           const wxSweep = ((now * 0.00018) % 1) * Math.PI * 2;
