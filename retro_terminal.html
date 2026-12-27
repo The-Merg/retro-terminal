@@ -1749,11 +1749,13 @@
         const airKey = `${airMode}|${sim.liveFlights.length}`;
         if (opts.force || airKey !== lastTelemetryStatus.airspace) {
           lastTelemetryStatus.airspace = airKey;
-          pushLog(
-            `AIRSPACE FEED: ${airMode} (${sim.liveFlights.length} TRACKS)`,
-            '#5ce8ff',
-            'AIR'
-          );
+          if (sim.mode !== 'NWS_BUCKHALL') {
+            pushLog(
+              `AIRSPACE FEED: ${airMode} (${sim.liveFlights.length} TRACKS)`,
+              '#5ce8ff',
+              'AIR'
+            );
+          }
         }
       }
 
@@ -1909,10 +1911,11 @@
       function drawRadarFrameTimestamp(ctx, sc, entry) {
         if (!entry || !entry.time) return;
         const label = formatRadarFrameStamp(entry.time);
-        ctx.save(); ctx.font = 'bold 11px "Courier New", monospace';
-        const padX = 6, boxW = Math.ceil(ctx.measureText(label).width + padX * 2), boxH = 18;
-        const bx = Math.round(sc.cx - boxW * 0.5), by = Math.round(sc.cy + sc.clipR - boxH - 12);
-        ctx.fillStyle = 'rgba(4, 12, 7, 0.78)'; ctx.fillRect(bx, by, boxW, boxH);
+        ctx.save(); ctx.font = 'bold 10px "Courier New", monospace';
+        const padX = 5, boxW = Math.ceil(ctx.measureText(label).width + padX * 2), boxH = 16;
+        const dy = Math.round(sc.clipR * 0.62);
+        const bx = Math.round(sc.cx - boxW * 0.5), by = Math.round(sc.cy + dy - boxH * 0.5);
+        ctx.fillStyle = 'rgba(4, 12, 7, 0.84)'; ctx.fillRect(bx, by, boxW, boxH);
         ctx.strokeStyle = 'rgba(77, 255, 94, 0.55)'; ctx.lineWidth = 1; ctx.strokeRect(bx, by, boxW, boxH);
         ctx.fillStyle = '#9effab'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, sc.cx, by + boxH * 0.5 + 0.5); ctx.restore();
       }
@@ -3046,10 +3049,34 @@
           rackCtx.strokeStyle = '#5ce8ff'; rackCtx.lineWidth = 2; rackCtx.beginPath();
           for (let x = -clipR; x <= clipR; x += 3) { const y = 18 - Math.exp(-Math.pow((x - dX) / 14, 2)) * 68; if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y); }
           rackCtx.stroke();
-        } else if (sim.mode === 'NWS_BUCKHALL' && liveRadar.status === 'READY' && liveRadar.frames.length) {
-          const activeEntry = liveRadar.frames[liveRadar.frameIdx % liveRadar.frames.length];
-          if (activeEntry && activeEntry.canvas) rackCtx.drawImage(activeEntry.canvas, sc.cx - clipR, sc.cy - clipR, clipR * 2, clipR * 2);
-          if (cal.radarTimestampEnabled !== false && activeEntry) drawRadarFrameTimestamp(rackCtx, { ...sc, clipR }, activeEntry);
+        } else if (sim.mode === 'NWS_BUCKHALL') {
+          rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.22)';
+          [0.33, 0.66, 0.95].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
+          let drewTile = false;
+          if ((liveRadar.status === 'READY' || liveRadar.status === 'CACHED') && liveRadar.frames.length) {
+            const activeEntry = liveRadar.frames[liveRadar.frameIdx % liveRadar.frames.length];
+            if (activeEntry && activeEntry.canvas) {
+              rackCtx.drawImage(activeEntry.canvas, sc.cx - clipR, sc.cy - clipR, clipR * 2, clipR * 2);
+              drewTile = true;
+            }
+            if (cal.radarTimestampEnabled !== false && activeEntry) drawRadarFrameTimestamp(rackCtx, { ...sc, clipR }, activeEntry);
+          }
+          if (!drewTile) {
+            const cells = Array.isArray(sim.liveWx.stormCells) ? sim.liveWx.stormCells : [];
+            cells.forEach((cell) => {
+              const dist = clipR * (0.2 + (cell.distRatio || 0.4) * 0.65);
+              const cxCell = sc.cx + Math.cos((cell.angleRad || 0) + now * 0.00004) * dist;
+              const cyCell = sc.cy + Math.sin((cell.angleRad || 0) + now * 0.00004) * dist;
+              const rCell = Math.max(8, (cell.radiusPx || 16) * 0.65);
+              rackCtx.fillStyle = cell.dbz >= 40 ? 'rgba(255, 190, 59, 0.24)' : 'rgba(77, 255, 94, 0.18)';
+              rackCtx.beginPath(); rackCtx.arc(cxCell, cyCell, rCell, 0, Math.PI * 2); rackCtx.fill();
+            });
+            rackCtx.font = 'bold 10px "Courier New", monospace';
+            rackCtx.fillStyle = 'rgba(158, 255, 171, 0.85)';
+            rackCtx.textAlign = 'center';
+            rackCtx.fillText('CLEAR // NO ECHO', sc.cx, sc.cy + Math.round(clipR * 0.62));
+            rackCtx.textAlign = 'left';
+          }
         } else if (sim.mode === 'AIRSPACE_RADAR') {
           const sweep = sim.radarSweepRad || 0;
           const trailArc = 0.55;
