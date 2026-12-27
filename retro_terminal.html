@@ -470,7 +470,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.47';
+      const APP_VERSION = 'v1.48';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2135,7 +2135,9 @@
           liveRadar.status = liveRadar.frames.length ? 'CACHED' : 'FALLBACK';
           if (now - liveRadar.lastFallbackLogAt > 120000) {
             liveRadar.lastFallbackLogAt = now;
-            pushLog(`RADAR FEED UNAVAILABLE // ${liveRadar.frames.length ? `CACHED (${formatAgeMin(liveRadar.fetchedAt)})` : 'SYNTHETIC CELLS'}`, '#ffbe3b', 'WX');
+            const unavailMsg = `RADAR FEED UNAVAILABLE // ${liveRadar.frames.length ? `CACHED (${formatAgeMin(liveRadar.fetchedAt)})` : 'SYNTHETIC CELLS'}`;
+            pushLog(unavailMsg, '#ffbe3b', 'WX');
+            pushWxLog(unavailMsg, '#ffbe3b', 'WX');
           }
         }
       }
@@ -2572,8 +2574,15 @@
           const initialWxSrc = liveRadar.status === 'READY'
             ? (liveRadar.sourceMode === 'LOCAL' ? 'RAINVIEWER LOCAL' : `${liveRadar.sourceMode}:${liveRadar.sourceLabel}`)
             : 'SCANNING / FALLBACK';
+          const locDesc = locationConfig.label || 'UNSET';
           pushWxLog(`RADAR SRC: ${initialWxSrc}`, '#5ce8ff', 'WX');
+          pushWxLog(`SECTOR LOC: ${locDesc}`, '#4dff5e', 'WX');
           pushWxLog(`SCENARIO: ${WX_SCENARIOS[pickVariation('wx', WX_SCENARIOS.length)]}`, '#5ce8ff', 'WX');
+          if (liveRadar.frames.length) {
+            const newestTime = liveRadar.frames[liveRadar.frames.length - 1]?.time || 0;
+            const ageLabel = newestTime ? formatRadarFrameStamp(newestTime, performance.now()) : 'LIVE';
+            pushWxLog(`RADAR FRAMES: ${liveRadar.frames.length} @ Z${liveRadar.sourceZoom || 7} // ${ageLabel}`, '#5ce8ff', 'WX');
+          }
         } else if (newMode === 'AIRSPACE_RADAR') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
           sim.radarPaintedIcaos.clear();
@@ -3322,14 +3331,6 @@
           }
 
           if (drewTile) {
-            if (liveRadar.sourceMode && liveRadar.sourceMode !== 'LOCAL') {
-              rackCtx.save();
-              rackCtx.font = 'bold 9px "Courier New", monospace';
-              rackCtx.fillStyle = 'rgba(255, 190, 59, 0.92)';
-              rackCtx.textAlign = 'center';
-              rackCtx.fillText(`${liveRadar.sourceMode}:${liveRadar.sourceLabel}`, sc.cx, sc.cy - Math.round(clipR * 0.68));
-              rackCtx.restore();
-            }
             if (cal.radarTimestampEnabled !== false && liveRadar.frames.length) {
               const activeEntry = liveRadar.frames[liveRadar.frameIdx % liveRadar.frames.length];
               drawRadarFrameTimestamp(rackCtx, { ...sc, clipR }, activeEntry);
