@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.67';
+      const APP_VERSION = 'v1.69';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2540,7 +2540,84 @@
         CHRONO: ['STRATUM-1 SYNC COMPLETE'], 'TAPE-ECC': ['ECC RECOVERY FINISHED']
       };
       const SEISMIC_ZONES = ['CASCADIA // OFFSHORE', 'SAN ANDREAS // CENTRAL', 'NEW MADRID // RIFT ZONE', 'ALASKA-ALEUTIAN // TRENCH'];
-      const ORBIT_OBJECTS = ['NORAD 25544 // ISS RELAY', 'NORAD 43013 // NOAA-20', 'NORAD 48274 // LEO COMSAT'];
+      const ORBIT_OBJECTS = [
+        { noradId: 25544, name: 'ISS (ZARYA)', tag: 'ISS RELAY', periodMin: 92.68, incDeg: 51.64, altKm: 418, velKmS: 7.66 },
+        { noradId: 43013, name: 'NOAA-20', tag: 'LEO WX', periodMin: 101.45, incDeg: 98.74, altKm: 824, velKmS: 7.45 },
+        { noradId: 48274, name: 'CSS (TIANHE)', tag: 'LEO STAT', periodMin: 95.30, incDeg: 41.47, altKm: 390, velKmS: 7.68 }
+      ];
+      const liveOrbit = {
+        fetchedAt: 0,
+        status: 'IDLE', // 'LIVE' | 'CACHED' | 'SIM'
+        tracks: new Map(),
+        activeIdx: 0
+      };
+      function deg2rad(d) { return (d * Math.PI) / 180; }
+      function rad2deg(r) { return (r * 180) / Math.PI; }
+      function haversineKm(lat1, lon1, lat2, lon2) {
+        const R = 6371;
+        const dLat = deg2rad(lat2 - lat1), dLon = deg2rad(lon2 - lon1);
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+      function bearingDeg(lat1, lon1, lat2, lon2) {
+        const y = Math.sin(deg2rad(lon2 - lon1)) * Math.cos(deg2rad(lat2));
+        const x = Math.cos(deg2rad(lat1)) * Math.sin(deg2rad(lat2)) - Math.sin(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) * Math.cos(deg2rad(lon2 - lon1));
+        return (rad2deg(Math.atan2(y, x)) + 360) % 360;
+      }
+      function computeOrbitalTelemetry(obj, nowMs = Date.now()) {
+        const live = liveOrbit.tracks.get(obj.noradId);
+        const obsLat = Number.isFinite(locationConfig.lat) ? locationConfig.lat : 38.70;
+        const obsLon = Number.isFinite(locationConfig.lon) ? locationConfig.lon : -77.47;
+        let lat, lon, altKm, velKmS, source = 'SIM';
+        if (live && Number.isFinite(live.lat) && Number.isFinite(live.lon)) {
+          const dtSec = Math.max(0, (nowMs - live.updatedAt) / 1000);
+          const dLon = ((live.velocity || obj.velKmS) * dtSec) / (111.32 * Math.max(0.25, Math.cos(deg2rad(live.lat))));
+          lat = live.lat;
+          lon = ((live.lon + dLon + 180) % 360 + 360) % 360 - 180;
+          altKm = live.altitude || obj.altKm;
+          velKmS = live.velocity || obj.velKmS;
+          source = liveOrbit.status === 'LIVE' ? 'LIVE' : 'CACHED';
+        } else {
+          const phase = ((nowMs / 1000) / (obj.periodMin * 60)) * Math.PI * 2;
+          lat = Math.sin(phase) * Math.min(82, obj.incDeg);
+          lon = ((((nowMs / 1000) * 0.066) % 360) + 540) % 360 - 180;
+          altKm = obj.altKm;
+          velKmS = obj.velKmS;
+        }
+        const rangeKm = haversineKm(obsLat, obsLon, lat, lon);
+        const azDeg = bearingDeg(obsLat, obsLon, lat, lon);
+        const horizonKm = Math.sqrt(Math.max(1, (6371 + altKm) ** 2 - 6371 ** 2));
+        const elDeg = Math.max(-45, Math.min(90, rad2deg(Math.acos(Math.min(1, rangeKm / Math.max(1, horizonKm * 1.35)))) - (rangeKm > horizonKm ? 18 : 0)));
+        const aos = elDeg >= 0;
+        return { noradId: obj.noradId, name: obj.name, tag: obj.tag, lat, lon, altKm, velKmS, rangeKm, azDeg, elDeg, aos, source };
+      }
+      async function pollLiveOrbitTelemetry(force = false) {
+        const now = Date.now();
+        if (!force && liveOrbit.fetchedAt && now - liveOrbit.fetchedAt < 90000) return;
+        const ids = ORBIT_OBJECTS.map((o) => o.noradId).join(',');
+        try {
+          const res = await fetch(`https://api.wheretheiss.at/v1/satellites?ids=${ids}`, { cache: 'no-store' });
+          if (!res.ok) throw new Error('orbit-http');
+          const rows = await res.json();
+          if (!Array.isArray(rows) || !rows.length) throw new Error('orbit-empty');
+          rows.forEach((r) => {
+            if (r && Number.isFinite(Number(r.id))) {
+              liveOrbit.tracks.set(Number(r.id), {
+                lat: Number(r.latitude),
+                lon: Number(r.longitude),
+                altitude: Number(r.altitude) || 418,
+                velocity: (Number(r.velocity) || 27500) / 3600,
+                updatedAt: now
+              });
+            }
+          });
+          liveOrbit.fetchedAt = now;
+          liveOrbit.status = 'LIVE';
+        } catch (_) {
+          liveOrbit.status = liveOrbit.tracks.size ? 'CACHED' : 'SIM';
+        }
+      }
+      setInterval(() => { if (!document.hidden) pollLiveOrbitTelemetry(false); }, 120000);
 
       const TAPE_REELS = [
         'TAPE-01 // DEC-VT84 KERNEL DUMP [OK]',
@@ -2785,7 +2862,18 @@
         if (tag === 'SEISMIC') { const s = rollSeismicMagnitude(); return { ...base, color: '#ff8844', ...s, depthKm: 18.4, zone: SEISMIC_ZONES[0], phase: 'P_WAVE', sWaveImpactAt: now + 1800, powerDipUntil: 0, powerDipTriggered: false, rumbleFired: false }; }
         if (tag === 'SEC-OPS') return { ...base, color: '#ff5544', syncHiccupUntil: now + 650, isolated: false, dropToneFired: false };
         if (tag === 'DEEP-SP' || tag === 'WOW-RF') return { ...base, color: '#5ce8ff', freqMhz: '1420.4056', driftHzS: '-12.4', snrDb: '18.2', nextPingAt: now + 2200 };
-        if (tag === 'ORBIT' || tag === 'ORBIT-AOS') return { ...base, color: '#7dffb3', objectLabel: ORBIT_OBJECTS[0], maxElDeg: 64, passProgress: 0, tcaChirpFired: false };
+        if (tag === 'ORBIT' || tag === 'ORBIT-AOS') {
+          pollLiveOrbitTelemetry(false);
+          const nowMs = Date.now();
+          let pickObj = ORBIT_OBJECTS[pickVariation('orbit_sat', ORBIT_OBJECTS.length)];
+          if (tag === 'ORBIT-AOS') {
+            const scored = ORBIT_OBJECTS.map((o) => ({ o, tel: computeOrbitalTelemetry(o, nowMs) }));
+            const above = scored.filter((x) => x.tel.aos).sort((a, b) => b.tel.elDeg - a.tel.elDeg);
+            pickObj = above.length ? above[0].o : scored.sort((a, b) => b.tel.elDeg - a.tel.elDeg)[0].o;
+          }
+          const tel = computeOrbitalTelemetry(pickObj, nowMs);
+          return { ...base, color: '#7dffb3', orbitObj: pickObj, objectLabel: `NORAD ${pickObj.noradId} // ${pickObj.name}`, maxElDeg: Math.max(12, Math.round(tel.elDeg + 24)), passProgress: 0, tcaChirpFired: false };
+        }
         if (tag === 'WX-SQUALL') return { ...base, color: '#ffbe3b', gustKt: 38, pressureDrop: '5.1' };
         if (tag === 'RF-JAM') return { ...base, color: '#ff5544', notchEngaged: false, notchToneFired: false };
         if (tag === 'CHRONO') return { ...base, color: '#ffbe3b', skewUs: 412, locked: false };
@@ -3256,7 +3344,11 @@
             const pool = ANOMALY_STREAM_LINES[ev.type] || ANOMALY_STREAM_LINES.SOLAR;
             const idx = (ev._streamIdx || 0) % pool.length;
             ev._streamIdx = idx + 1;
-            const ln = pool[idx];
+            let ln = pool[idx];
+            if ((ev.type === 'ORBIT' || ev.type === 'ORBIT-AOS') && ev.orbitObj && !ln.startsWith('WRAP:')) {
+              const tel = computeOrbitalTelemetry(ev.orbitObj, Date.now());
+              ln = `${tel.name} [${tel.source}] // LAT ${tel.lat.toFixed(2)}° LON ${tel.lon.toFixed(2)}° // ALT ${Math.round(tel.altKm)}KM // AZ ${formatAzimuthDeg(tel.azDeg)}° EL ${tel.elDeg.toFixed(1)}° (${tel.aos ? 'AOS' : 'LOS'})`;
+            }
             const isWrap = ln.startsWith('WRAP:');
             pushLog(isWrap ? ln.replace(/^WRAP:\s*/, '') : ln, isWrap ? '#4dff5e' : (ev.color || '#ffbe3b'), ev.tag || ev.type);
           }
@@ -4039,11 +4131,66 @@
               if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y);
             }
             rackCtx.stroke();
-          } else if (ev.type === 'ORBIT' || ev.type === 'ORBIT-AOS') {
-            const prog = ((now - ev.startedAt) / Math.max(1, ev.endsAt - ev.startedAt)) % 1;
-            const ang = Math.PI - prog * Math.PI;
-            rackCtx.strokeStyle = 'rgba(125,255,179,0.45)'; rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy + 28, clipR * 0.72, Math.PI, 0); rackCtx.stroke();
-            rackCtx.fillStyle = '#7dffb3'; rackCtx.beginPath(); rackCtx.arc(sc.cx + Math.cos(ang) * clipR * 0.72, sc.cy + 28 - Math.sin(ang) * clipR * 0.72, 5, 0, Math.PI * 2); rackCtx.fill();
+          } else if (ev.type === 'ORBIT') {
+            const nowMs = Date.now();
+            const focusObj = ev.orbitObj || ORBIT_OBJECTS[0];
+            rackCtx.strokeStyle = 'rgba(125,255,179,0.24)';
+            [0.33, 0.66, 0.94].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
+            rackCtx.strokeStyle = 'rgba(125,255,179,0.16)';
+            rackCtx.beginPath();
+            rackCtx.moveTo(sc.cx - clipR, sc.cy); rackCtx.lineTo(sc.cx + clipR, sc.cy);
+            rackCtx.moveTo(sc.cx, sc.cy - clipR); rackCtx.lineTo(sc.cx, sc.cy + clipR);
+            rackCtx.stroke();
+            ORBIT_OBJECTS.forEach((obj) => {
+              const tel = computeOrbitalTelemetry(obj, nowMs);
+              const azRad = deg2rad(tel.azDeg - 90);
+              const elNorm = Math.max(0.14, Math.min(0.90, (90 - Math.max(0, tel.elDeg)) / 90));
+              const bx = sc.cx + Math.cos(azRad) * clipR * elNorm;
+              const by = sc.cy + Math.sin(azRad) * clipR * elNorm;
+              const isFocus = obj.noradId === focusObj.noradId;
+              rackCtx.strokeStyle = isFocus ? 'rgba(125,255,179,0.45)' : 'rgba(92,232,255,0.22)';
+              rackCtx.lineWidth = isFocus ? 1.5 : 1.0;
+              rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * elNorm, azRad - 0.35, azRad + 0.12); rackCtx.stroke();
+              rackCtx.fillStyle = isFocus ? '#7dffb3' : '#5ce8ff';
+              rackCtx.beginPath(); rackCtx.arc(bx, by, isFocus ? 5 : 3.5, 0, Math.PI * 2); rackCtx.fill();
+              rackCtx.font = 'bold 9px "Courier New", monospace';
+              rackCtx.fillText(obj.name.split(' ')[0], bx + 6, by + 3);
+            });
+            const fTel = computeOrbitalTelemetry(focusObj, nowMs);
+            rackCtx.font = 'bold 10px "Courier New", monospace';
+            rackCtx.fillStyle = '#7dffb3';
+            rackCtx.textAlign = 'center';
+            rackCtx.fillText(`TLE ${ORBIT_OBJECTS.length}-SAT ${fTel.source}`, sc.cx, sc.cy + clipR * 0.78);
+            rackCtx.textAlign = 'left';
+          } else if (ev.type === 'ORBIT-AOS') {
+            const obj = ev.orbitObj || ORBIT_OBJECTS[0];
+            const tel = computeOrbitalTelemetry(obj, Date.now());
+            const horizonY = sc.cy + 14;
+            rackCtx.strokeStyle = 'rgba(125,255,179,0.35)';
+            rackCtx.beginPath(); rackCtx.moveTo(sc.cx - clipR * 0.9, horizonY); rackCtx.lineTo(sc.cx + clipR * 0.9, horizonY); rackCtx.stroke();
+            rackCtx.strokeStyle = 'rgba(92,232,255,0.45)';
+            rackCtx.lineWidth = 1.6;
+            rackCtx.beginPath();
+            for (let i = 0; i <= 40; i++) {
+              const t = i / 40;
+              const x = sc.cx - clipR * 0.82 + t * clipR * 1.64;
+              const elCurve = Math.sin(t * Math.PI) * (clipR * 0.62);
+              const y = horizonY - elCurve;
+              if (i === 0) rackCtx.moveTo(x, y); else rackCtx.lineTo(x, y);
+            }
+            rackCtx.stroke();
+            const clampedEl = Math.max(0, Math.min(90, tel.elDeg));
+            const phaseT = Math.max(0.06, Math.min(0.94, ((tel.azDeg % 180) / 180)));
+            const px = sc.cx - clipR * 0.82 + phaseT * clipR * 1.64;
+            const py = horizonY - (clampedEl / 90) * (clipR * 0.62);
+            rackCtx.fillStyle = tel.aos ? '#7dffb3' : '#ffbe3b';
+            rackCtx.beginPath(); rackCtx.arc(px, py, 5.5, 0, Math.PI * 2); rackCtx.fill();
+            rackCtx.strokeStyle = tel.aos ? 'rgba(125,255,179,0.65)' : 'rgba(255,190,59,0.65)';
+            rackCtx.beginPath(); rackCtx.arc(px, py, 10 + (Math.sin(now * 0.008) * 3), 0, Math.PI * 2); rackCtx.stroke();
+            rackCtx.font = 'bold 10px "Courier New", monospace';
+            rackCtx.textAlign = 'center';
+            rackCtx.fillText(`${obj.name.split(' ')[0]} ${tel.aos ? 'AOS' : 'LOS'} ${tel.elDeg.toFixed(0)}°`, sc.cx, sc.cy + clipR * 0.76);
+            rackCtx.textAlign = 'left';
           } else {
             rackCtx.strokeStyle = ev.color || '#ffbe3b'; rackCtx.lineWidth = 2; rackCtx.beginPath();
             for (let x = -clipR; x <= clipR; x += 5) {
