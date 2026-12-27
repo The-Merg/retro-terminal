@@ -1958,7 +1958,7 @@
       }
 
       /* ---------------------------------------------------------
-         Airspace Polling (Tighter Box, No Null Alt, Worker Proxy, Honest Modes, Bogey 0-2)
+         Airspace Polling (Worker-Only, Tighter Box, No Null Alt, Honest Modes, Bogey 0-2)
       --------------------------------------------------------- */
       function assignBogeyFlags(flights) {
         if (!Array.isArray(flights) || !flights.length) return [];
@@ -1994,23 +1994,6 @@
             alt: String(Math.round(Number(st[7]) * 3.28084)),
             spd: String(st[9] ? Math.round(st[9] * 1.94384) : 290),
             hdg: st[10] ? String(Math.round(st[10])).padStart(3, '0') : '090',
-            bogey: false,
-            angleRad: ((i * 53 + 35) * Math.PI) / 180,
-            distRatio: 0.22 + ((i * 19 + 12) % 62) / 100
-          }));
-        return assignBogeyFlags(airborne);
-      }
-
-      function normalizeAdsbLolAc(list) {
-        const airborne = (Array.isArray(list) ? list : [])
-          .filter((ac) => ac && !ac.on_ground && ac.alt_baro !== null && ac.alt_baro !== undefined && Number.isFinite(Number(ac.alt_baro)))
-          .slice(0, 8)
-          .map((ac, i) => ({
-            callsign: String(ac.flight || ac.hex || `AC-${i + 1}`).trim() || `AC-${i + 1}`,
-            icao: String(ac.hex || '000000').toUpperCase(),
-            alt: String(Math.round(Number(ac.alt_baro))),
-            spd: String(Number.isFinite(Number(ac.gs)) ? Math.round(Number(ac.gs)) : 290),
-            hdg: Number.isFinite(Number(ac.track)) ? String(Math.round(Number(ac.track))).padStart(3, '0') : '090',
             bogey: false,
             angleRad: ((i * 53 + 35) * Math.PI) / 180,
             distRatio: 0.22 + ((i * 19 + 12) % 62) / 100
@@ -2065,22 +2048,47 @@
           }
         }
 
+        const workerUrl = (openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl)
+          ? String(openSkyConfig.workerUrl).trim().replace(/\/+$/, '')
+          : '';
+
+        if (!workerUrl) {
+          const cached = loadFreshFlightCache(15 * 60 * 1000);
+          if (cached && cached.flights.length && cached.source !== 'SIM') {
+            sim.liveFlights = cached.flights;
+            sim.flightSource = 'CACHED';
+            sim.flightCacheUpdatedAt = cached.ts;
+          } else if (locationConfig.simulateAirspace) {
+            sim.liveFlights = generateFallbackFlights();
+            sim.flightSource = 'SIM';
+          } else {
+            sim.liveFlights = [];
+            sim.flightSource = 'OFFLINE';
+          }
+          if (nowMs - lastAirFallbackLogAt > 120000) {
+            lastAirFallbackLogAt = nowMs;
+            pushLog(
+              sim.flightSource === 'SIM'
+                ? 'FEED MODE: SIM // WORKER NOT CONNECTED'
+                : 'FEED MODE: OFFLINE // CONNECT AIRSPACE WORKER IN SETTINGS',
+              '#ffbe3b',
+              'AIR'
+            );
+          }
+          return;
+        }
+
         const lamin = (locationConfig.lat - 0.35).toFixed(2);
         const lamax = (locationConfig.lat + 0.35).toFixed(2);
         const lomin = (locationConfig.lon - 0.45).toFixed(2);
         const lomax = (locationConfig.lon + 0.45).toFixed(2);
-
-        const primaryUrl = (openSkyConfig.connected && openSkyConfig.workerUrl)
-          ? `${openSkyConfig.workerUrl}?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`
-          : `https://opensky-network.org/api/states/all?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`;
-        const reqHeaders = (openSkyConfig.connected && openSkyConfig.apiKey)
-          ? { 'X-OpenSky-Key': openSkyConfig.apiKey }
-          : {};
+        const proxyUrl = `${workerUrl}?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`;
+        const reqHeaders = openSkyConfig.apiKey ? { 'X-OpenSky-Key': openSkyConfig.apiKey } : {};
 
         try {
-          const res = await fetch(primaryUrl, { cache: 'no-store', headers: reqHeaders });
-          if (res.status === 429) throw new Error('opensky-429');
-          if (!res.ok) throw new Error(`opensky-${res.status}`);
+          const res = await fetch(proxyUrl, { cache: 'no-store', headers: reqHeaders });
+          if (res.status === 429) throw new Error('worker-429');
+          if (!res.ok) throw new Error(`worker-${res.status}`);
           const data = await res.json();
           const normalized = normalizeOpenSkyStates(data.states);
           airspaceBackoffUntil = 0;
@@ -2102,33 +2110,6 @@
           return;
         } catch (_) {}
 
-        if (window.location.protocol !== 'file:') {
-          try {
-            const fbRes = await fetch(`https://api.adsb.lol/v2/lat/${locationConfig.lat.toFixed(3)}/lon/${locationConfig.lon.toFixed(3)}/dist/30`, { cache: 'no-store' });
-            if (!fbRes.ok) throw new Error('adsblol-fail');
-            const fbData = await fbRes.json();
-            const normalized = normalizeAdsbLolAc(fbData.ac);
-            airspaceBackoffUntil = 0;
-            sim.flightCacheUpdatedAt = Date.now();
-            if (normalized.length) {
-              sim.liveFlights = normalized;
-              sim.flightSource = 'LIVE';
-              saveFlightCache(sim.liveFlights, 'LIVE');
-              pushLog('FEED MODE: LIVE (ADS-B.LOL FALLBACK)', '#5ce8ff', 'AIR');
-            } else {
-              sim.liveFlights = [];
-              sim.flightSource = 'EMPTY';
-              saveFlightCache([], 'EMPTY');
-              const now = Date.now();
-              if (now - lastEmptyAirLogAt > 120000) {
-                lastEmptyAirLogAt = now;
-                pushLog('FEED MODE: EMPTY // NO TRAFFIC DETECTED IN SECTOR', '#5ce8ff', 'AIR');
-              }
-            }
-            return;
-          } catch (_) {}
-        }
-
         airspaceBackoffUntil = Date.now() + 2 * 60 * 1000;
         const now = Date.now();
         const cached = loadFreshFlightCache(15 * 60 * 1000);
@@ -2147,8 +2128,8 @@
           lastAirFallbackLogAt = now;
           pushLog(
             sim.flightSource === 'CACHED'
-              ? `FEED MODE: CACHED (${formatAgeMin(sim.flightCacheUpdatedAt)}) // OPENSKY UNAVAILABLE`
-              : (sim.flightSource === 'SIM' ? 'FEED MODE: SIM // OPENSKY UNAVAILABLE' : 'FEED MODE: OFFLINE // NO LIVE FEED'),
+              ? `FEED MODE: CACHED (${formatAgeMin(sim.flightCacheUpdatedAt)}) // WORKER UNAVAILABLE`
+              : (sim.flightSource === 'SIM' ? 'FEED MODE: SIM // WORKER UNAVAILABLE' : 'FEED MODE: OFFLINE // WORKER UNAVAILABLE'),
             '#ffbe3b',
             'AIR'
           );
@@ -2356,7 +2337,7 @@
           sim.activeStory = { title: `AIRSPACE [${modeTag}] // ${AIR_SCENARIOS[pickVariation('air', AIR_SCENARIOS.length)]}`, clockCode: pickSceneClockCode('AIRSPACE_RADAR', null) };
           pushLog(`FEED MODE: ${modeTag}`, modeTag === 'LIVE' ? '#4dff5e' : (modeTag === 'SIM' ? '#ffbe3b' : '#5ce8ff'), 'AIR');
           if (!sim.liveFlights.length) {
-            pushLog(sim.flightSource === 'OFFLINE' ? 'OPENSKY UNAVAILABLE // NO LIVE FEED' : 'NO TRAFFIC DETECTED IN SECTOR', '#ffbe3b', 'AIR');
+            pushLog(sim.flightSource === 'OFFLINE' ? 'WORKER UNAVAILABLE // NO LIVE FEED' : 'NO TRAFFIC DETECTED IN SECTOR', '#ffbe3b', 'AIR');
           } else {
             sim.liveFlights.forEach((f) => pushLog(`${f.bogey ? '[BOGEY]' : '[TRACK]'} ${f.callsign} ALT ${f.alt}FT HDG ${formatAzimuthDeg(f.hdg)}°`, f.bogey ? '#ff5544' : '#4dff5e', 'AIR'));
           }
@@ -3037,6 +3018,7 @@
         saveOpenSkyConfig(openSkyConfig);
         syncOpenSkySettingsUi();
         settingsStatusEl.textContent = 'Airspace Worker proxy connected (proxy key hidden).';
+        airspaceBackoffUntil = 0;
         pollOverheadAirspace(true);
       });
 
