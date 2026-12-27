@@ -1711,7 +1711,7 @@
           lastTelemetryStatus.gps = gpsKey;
           pushLog(
             `GPS ${reason}: ${gpsStatus} // ${gpsLabel}`,
-            gpsStatus === 'LOCKED' ? '#4dff5e' : '#5ce8ff',
+            '#5ce8ff',
             'GPS'
           );
         }
@@ -1726,7 +1726,7 @@
           if (hasWorker) {
             pushLog(
               `AIRSPACE PROXY: CONNECTED (${openSkyConfig.apiKey ? 'KEY SET' : 'NO KEY'})`,
-              '#4dff5e',
+              '#5ce8ff',
               'AIR'
             );
           } else {
@@ -1734,7 +1734,7 @@
               locationConfig.simulateAirspace
                 ? 'AIRSPACE PROXY: DISCONNECTED // SIM FALLBACK'
                 : 'AIRSPACE PROXY: DISCONNECTED',
-              '#ffbe3b',
+              '#5ce8ff',
               'AIR'
             );
           }
@@ -1747,7 +1747,7 @@
           lastTelemetryStatus.airspace = airKey;
           pushLog(
             `AIRSPACE FEED: ${airMode} (${sim.liveFlights.length} TRACKS)`,
-            airMode === 'LIVE' ? '#4dff5e' : (airMode === 'PENDING' ? '#5ce8ff' : (airMode === 'SIM' ? '#ffbe3b' : '#5ce8ff')),
+            '#5ce8ff',
             'AIR'
           );
         }
