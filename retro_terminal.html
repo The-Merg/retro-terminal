@@ -470,7 +470,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.46';
+      const APP_VERSION = 'v1.47';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -1488,6 +1488,7 @@
         wxWrapLogged: false,
         wxWrapLine: '',
         logLines: [],
+        wxLogLines: [],
         nextLineAt: 0,
         typingState: null,
         c64State: null,
@@ -1688,6 +1689,10 @@
       function pushLog(text, color = '#4dff5e', tag = 'SYS') {
         sim.logLines.push({ ts: nowStamp(), tag, text, color });
         if (sim.logLines.length > 44) sim.logLines.shift();
+      }
+      function pushWxLog(text, color = '#5ce8ff', tag = 'WX') {
+        sim.wxLogLines.push({ ts: nowStamp(), tag, text, color });
+        if (sim.wxLogLines.length > 44) sim.wxLogLines.shift();
       }
       function triggerCrtPowerOn(durationMs = 950) {
         sim.powerOff = false;
@@ -1961,7 +1966,7 @@
         const msg = detail
           ? `WX RADAR FALLBACK: ${mode} // ${label} (${detail})`
           : `WX RADAR SOURCE: ${mode} // ${label}`;
-        pushLog(msg, mode === 'LOCAL' ? '#5ce8ff' : '#ffbe3b', 'WX');
+        pushWxLog(msg, mode === 'LOCAL' ? '#5ce8ff' : '#ffbe3b', 'WX');
       }
 
       async function buildRainViewerFramesAt(host, recentFrames, lat, lon, z) {
@@ -2113,7 +2118,7 @@
           logRadarSourceChange(sourceMode, sourceLabel, fallbackNote);
           const newestTime = builtFrames[builtFrames.length - 1]?.time || 0;
           const ageLabel = newestTime ? formatRadarFrameStamp(newestTime, now) : 'LIVE';
-          pushLog(`RADAR FRAMES: ${builtFrames.length} @ Z${sourceZoom} // ${ageLabel}`, '#5ce8ff', 'WX');
+          pushWxLog(`RADAR FRAMES: ${builtFrames.length} @ Z${sourceZoom} // ${ageLabel}`, '#5ce8ff', 'WX');
         } catch (_) {
           const alt = await tryAlternateRadarSource(Math.floor(now / 1000));
           if (alt && alt.frames.length) {
@@ -2175,7 +2180,7 @@
             if (sim.mode === 'NWS_BUCKHALL' && hasPrevWx && (Math.abs(baroDelta) >= 2 || Math.abs(gustDelta) >= 5)) {
               const baroSign = baroDelta >= 0 ? '+' : '';
               const gustSign = gustDelta >= 0 ? '+' : '';
-              pushLog(`WX DELTA: BARO ${baroSign}${baroDelta} hPa · GUST ${gustSign}${gustDelta} KT`, '#ffbe3b', 'WX');
+              pushWxLog(`WX DELTA: BARO ${baroSign}${baroDelta} hPa · GUST ${gustSign}${gustDelta} KT`, '#ffbe3b', 'WX');
             }
             if (sim.mode === 'NWS_BUCKHALL' && sim.activeStory) sim.activeStory.title = buildLiveWxTitle(sim.liveWx);
             pollLiveRadarTiles(opts.forceRadar === true);
@@ -2560,15 +2565,15 @@
           sim.activeStory = { title: sub.label, clockCode: pickSceneClockCode('RETRO_OS', null) };
           sim.typingState = { lines: sub.lines, lineIdx: 0, charIdx: 0, charTimer: 0, charDelay: 46, pauseUntil: 0, holdAtEndMs: 3800, finishedAt: null };
         } else if (newMode === 'NWS_BUCKHALL') {
-          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.wxLogLines = [];
           liveRadar.frameIdx = 0; liveRadar.lastStepAt = performance.now(); pollLiveRadarTiles(false);
           sim.wxWrapLine = WX_WRAP_LINES[pickVariation('wx_wrap', WX_WRAP_LINES.length)];
           sim.activeStory = { title: buildLiveWxTitle(sim.liveWx), clockCode: pickSceneClockCode('NWS_BUCKHALL', null) };
           const initialWxSrc = liveRadar.status === 'READY'
             ? (liveRadar.sourceMode === 'LOCAL' ? 'RAINVIEWER LOCAL' : `${liveRadar.sourceMode}:${liveRadar.sourceLabel}`)
             : 'SCANNING / FALLBACK';
-          pushLog(`RADAR SRC: ${initialWxSrc}`, '#5ce8ff', 'WX');
-          pushLog(`SCENARIO: ${WX_SCENARIOS[pickVariation('wx', WX_SCENARIOS.length)]}`, '#5ce8ff', 'WX');
+          pushWxLog(`RADAR SRC: ${initialWxSrc}`, '#5ce8ff', 'WX');
+          pushWxLog(`SCENARIO: ${WX_SCENARIOS[pickVariation('wx', WX_SCENARIOS.length)]}`, '#5ce8ff', 'WX');
         } else if (newMode === 'AIRSPACE_RADAR') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
           sim.radarPaintedIcaos.clear();
@@ -2832,7 +2837,7 @@
           liveRadar.frameIdx = (liveRadar.frameIdx + 1) % liveRadar.frames.length;
           if (sim.mode === 'NWS_BUCKHALL' && prevIdx === liveRadar.frames.length - 1 && liveRadar.frameIdx === 0 && now - liveRadar.lastLoopWrapLoggedAt > 45000) {
             liveRadar.lastLoopWrapLoggedAt = now;
-            pushLog(`RADAR LOOP: ${liveRadar.frames.length} FRAMES RECYCLED (${liveRadar.sourceMode}:${liveRadar.sourceLabel})`, '#5ce8ff', 'WX');
+            pushWxLog(`RADAR LOOP: ${liveRadar.frames.length} FRAMES RECYCLED (${liveRadar.sourceMode}:${liveRadar.sourceLabel})`, '#5ce8ff', 'WX');
           }
         }
         const bootP = getColdBootProgress(now);
@@ -3071,20 +3076,24 @@
         } else {
           crtCtx.font = getTerminalFontString(19, false);
           const lineH = 27, topPad = 58, bottomGuard = 10;
-          const logSlice = sim.logLines.slice(-60);
+          const isWxScene = sim.mode === 'NWS_BUCKHALL';
+          const sourceLines = isWxScene ? sim.wxLogLines : sim.logLines;
+          const logSlice = sourceLines.slice(-60);
           const lastLogEntry = logSlice[logSlice.length - 1];
+          const cacheSlot = isWxScene ? '_wxWrappedCache' : '_wrappedCache';
+          const keySlot = isWxScene ? '_wxWrappedKey' : '_wrappedKey';
           const logCacheKey = `${cal.terminalFont}|${safeW}|${logSlice.length}|${lastLogEntry ? `${lastLogEntry.ts}|${lastLogEntry.text}` : ''}`;
-          if (!renderCrtScreen._wrappedCache || renderCrtScreen._wrappedKey !== logCacheKey) {
+          if (!renderCrtScreen[cacheSlot] || renderCrtScreen[keySlot] !== logCacheKey) {
             const wrapped = [];
             logSlice.forEach((e) => {
               wrapLinesToWidth(crtCtx, `[${e.ts}] ${e.text}`, safeW).forEach((seg, i) => {
                 wrapped.push({ text: i === 0 ? seg : `           ${seg}`, color: e.color || '#4dff5e' });
               });
             });
-            renderCrtScreen._wrappedKey = logCacheKey;
-            renderCrtScreen._wrappedCache = wrapped;
+            renderCrtScreen[keySlot] = logCacheKey;
+            renderCrtScreen[cacheSlot] = wrapped;
           }
-          const wrapped = renderCrtScreen._wrappedCache;
+          const wrapped = renderCrtScreen[cacheSlot];
           const maxVis = Math.max(1, Math.floor((ts.h - topPad - bottomGuard) / lineH));
           const visibleRows = wrapped.slice(-maxVis);
           crtCtx.save();
