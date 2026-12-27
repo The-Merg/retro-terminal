@@ -470,7 +470,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.42';
+      const APP_VERSION = 'v1.43';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -559,6 +559,7 @@
           { id: 'POWER', label: 'POWER', x: 1366, y: 501, r: 9, color: '77, 255, 94' }
         ],
         scope: { cx: 1643, cy: 393, r: 134, clipR: 126 },
+        radarTimestamp: { offsetX: 0, offsetY: 78 },
         clock: { x: 1353, y: 708, w: 129, h: 45, slant: -0.18 },
         vuLeft: { cx: 1586, cy: 772, clipY: 760, len: 54 },
         vuRight: { cx: 1736, cy: 772, clipY: 760, len: 54, offOffsetX: 0, offOffsetY: 0, offTailBack: 12 },
@@ -619,6 +620,7 @@
           gpsLed: { ...DEFAULT_CALIBRATION.gpsLed, ...(p.gpsLed || {}) },
           leds: Array.isArray(p.leds) && p.leds.length ? p.leds : structuredClone(DEFAULT_CALIBRATION.leds),
           scope: { ...DEFAULT_CALIBRATION.scope, ...(p.scope || {}) },
+          radarTimestamp: { ...DEFAULT_CALIBRATION.radarTimestamp, ...(p.radarTimestamp || {}) },
           clock: { ...DEFAULT_CALIBRATION.clock, ...(p.clock || {}) },
           vuLeft: { ...DEFAULT_CALIBRATION.vuLeft, ...(p.vuLeft || {}) },
           vuRight: { ...DEFAULT_CALIBRATION.vuRight, ...(p.vuRight || {}) },
@@ -1898,7 +1900,11 @@
       /* ---------------------------------------------------------
          Weather & Animated RainViewer Radar Frame Loader
       --------------------------------------------------------- */
-      const liveRadar = { host: '', framePath: '', fetchedAt: 0, lastKey: '', status: 'IDLE', lastFallbackLogAt: 0, tiles: new Map(), frames: [], frameIdx: 0, lastStepAt: 0, composite: document.createElement('canvas') };
+      const liveRadar = {
+        host: '', framePath: '', fetchedAt: 0, lastKey: '', status: 'IDLE', lastFallbackLogAt: 0,
+        sourceMode: 'LOCAL', sourceLabel: 'LOCAL', fallbackNote: '', lastLoggedSourceKey: '',
+        tiles: new Map(), frames: [], frameIdx: 0, lastStepAt: 0, composite: document.createElement('canvas')
+      };
       liveRadar.composite.width = 256; liveRadar.composite.height = 256;
       const radarCompCtx = liveRadar.composite.getContext('2d');
 
@@ -1909,22 +1915,143 @@
         return ageMin === 0 ? `${hours12}:${mm} ${period} NOW` : `${hours12}:${mm} ${period} -${ageMin}m`;
       }
 
+      function getRadarTimestampAnchor() {
+        const sc = cal.scope;
+        const rt = cal.radarTimestamp || { offsetX: 0, offsetY: 78 };
+        const x = Math.round(sc.cx + (rt.offsetX || 0));
+        const y = Math.round(sc.cy + (rt.offsetY || 0));
+        return { x, y };
+      }
+
       function drawRadarFrameTimestamp(ctx, sc, entry) {
         if (!entry || !entry.time) return;
         const label = formatRadarFrameStamp(entry.time);
+        const anchor = getRadarTimestampAnchor();
         ctx.save(); ctx.font = 'bold 10px "Courier New", monospace';
         const padX = 5, boxW = Math.ceil(ctx.measureText(label).width + padX * 2), boxH = 16;
-        const dy = Math.round(sc.clipR * 0.62);
-        const bx = Math.round(sc.cx - boxW * 0.5), by = Math.round(sc.cy + dy - boxH * 0.5);
+        const bx = Math.round(anchor.x - boxW * 0.5), by = Math.round(anchor.y - boxH * 0.5);
         ctx.fillStyle = 'rgba(4, 12, 7, 0.84)'; ctx.fillRect(bx, by, boxW, boxH);
         ctx.strokeStyle = 'rgba(77, 255, 94, 0.55)'; ctx.lineWidth = 1; ctx.strokeRect(bx, by, boxW, boxH);
-        ctx.fillStyle = '#9effab'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, sc.cx, by + boxH * 0.5 + 0.5); ctx.restore();
+        ctx.fillStyle = '#9effab'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, anchor.x, by + boxH * 0.5 + 0.5); ctx.restore();
       }
 
       function latLonToTile(lat, lon, z) {
         const n = Math.pow(2, z), latRad = (lat * Math.PI) / 180, x = ((lon + 180) / 360) * n;
         const y = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
         return { x, y, tx: Math.floor(x), ty: Math.floor(y), fx: x - Math.floor(x), fy: y - Math.floor(y) };
+      }
+
+      const STORM_HOTSPOTS = [
+        { code: 'PNW-COAST', lat: 47.61, lon: -122.33 },
+        { code: 'GULF-CORRIDOR', lat: 29.95, lon: -90.07 },
+        { code: 'GL-HURON', lat: 44.30, lon: -83.10 },
+        { code: 'ATL-HUB', lat: 33.75, lon: -84.39 },
+        { code: 'NE-COAST', lat: 42.36, lon: -71.06 }
+      ];
+
+      const ALT_RADAR_SOURCES = [
+        { code: 'IEM-CONUS', url: 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png' },
+        { code: 'NOWCOAST-WX', url: 'https://nowcoast.noaa.gov/arcgis/rest/services/nowcoast/radar_meteo_imagery_nexrad_time/MapServer/tile/0/{z}/{y}/{x}' }
+      ];
+
+      function logRadarSourceChange(mode, label, detail = '') {
+        const key = `${mode}|${label}|${detail}`;
+        if (key === liveRadar.lastLoggedSourceKey) return;
+        liveRadar.lastLoggedSourceKey = key;
+        const msg = detail
+          ? `WX RADAR FALLBACK: ${mode} // ${label} (${detail})`
+          : `WX RADAR SOURCE: ${mode} // ${label}`;
+        pushLog(msg, mode === 'LOCAL' ? '#5ce8ff' : '#ffbe3b', 'WX');
+      }
+
+      async function buildRainViewerFramesAt(host, recentFrames, lat, lon, z) {
+        const { tx, ty, fx, fy } = latLonToTile(lat, lon, z);
+        const offsets = [-1, 0, 1];
+        const builtFrames = [];
+        for (const frameItem of recentFrames) {
+          const frameCanvas = document.createElement('canvas');
+          frameCanvas.width = 256;
+          frameCanvas.height = 256;
+          const fCtx = frameCanvas.getContext('2d');
+          let loadedTiles = 0;
+          await Promise.all(offsets.flatMap((dx) => offsets.map((dy) => {
+            const url = `${host}${frameItem.path}/256/${z}/${tx + dx}/${ty + dy}/2/1_1.png`;
+            return new Promise((resolve) => {
+              const cached = liveRadar.tiles.get(url);
+              if (cached && cached.complete && cached.naturalWidth > 0) { loadedTiles++; return resolve(); }
+              const img = new Image();
+              img.crossOrigin = 'anonymous';
+              img.onload = () => { liveRadar.tiles.set(url, img); loadedTiles++; resolve(); };
+              img.onerror = () => resolve();
+              img.src = url;
+            });
+          })));
+          if (loadedTiles === 0) continue;
+          const centerShiftX = 128 - fx * 256, centerShiftY = 128 - fy * 256;
+          let hasEchoPixels = false;
+          offsets.forEach((dx) => offsets.forEach((dy) => {
+            const url = `${host}${frameItem.path}/256/${z}/${tx + dx}/${ty + dy}/2/1_1.png`;
+            const img = liveRadar.tiles.get(url);
+            if (img && img.complete && img.naturalWidth > 0) {
+              fCtx.drawImage(img, centerShiftX + dx * 256, centerShiftY + dy * 256, 256, 256);
+              hasEchoPixels = true;
+            }
+          }));
+          if (!hasEchoPixels) continue;
+          let passedAlphaCheck = true;
+          try {
+            const sample = fCtx.getImageData(0, 0, 256, 256).data;
+            let nonZeroAlpha = 0;
+            for (let p = 3; p < sample.length; p += 64) {
+              if (sample[p] > 18) { nonZeroAlpha++; if (nonZeroAlpha > 20) break; }
+            }
+            if (nonZeroAlpha <= 20) passedAlphaCheck = false;
+          } catch (_) {
+            passedAlphaCheck = true;
+          }
+          if (!passedAlphaCheck) continue;
+          fCtx.save();
+          fCtx.globalCompositeOperation = 'source-atop';
+          fCtx.fillStyle = 'rgba(77, 255, 94, 0.24)';
+          fCtx.fillRect(0, 0, 256, 256);
+          fCtx.restore();
+          builtFrames.push({ canvas: frameCanvas, time: frameItem.time || 0, path: frameItem.path });
+        }
+        return builtFrames;
+      }
+
+      async function tryAlternateRadarSource(nowSec) {
+        const lat = locationConfig.lat, lon = locationConfig.lon;
+        const z = 6;
+        const n = Math.pow(2, z);
+        const latRad = (lat * Math.PI) / 180;
+        const x = Math.floor(((lon + 180) / 360) * n);
+        const y = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+
+        for (const srcCfg of ALT_RADAR_SOURCES) {
+          const url = srcCfg.url.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+          const img = await new Promise((resolve) => {
+            const im = new Image();
+            im.crossOrigin = 'anonymous';
+            const timer = setTimeout(() => resolve(null), 3200);
+            im.onload = () => { clearTimeout(timer); resolve(im.naturalWidth > 0 ? im : null); };
+            im.onerror = () => { clearTimeout(timer); resolve(null); };
+            im.src = url;
+          });
+          if (!img) continue;
+          const frameCanvas = document.createElement('canvas');
+          frameCanvas.width = 256;
+          frameCanvas.height = 256;
+          const fCtx = frameCanvas.getContext('2d');
+          fCtx.drawImage(img, 0, 0, 256, 256);
+          fCtx.save();
+          fCtx.globalCompositeOperation = 'source-atop';
+          fCtx.fillStyle = 'rgba(77, 255, 94, 0.24)';
+          fCtx.fillRect(0, 0, 256, 256);
+          fCtx.restore();
+          return { frames: [{ canvas: frameCanvas, time: nowSec, path: srcCfg.code }], code: srcCfg.code };
+        }
+        return null;
       }
 
       async function pollLiveRadarTiles(force = false) {
@@ -1938,57 +2065,62 @@
           const past = data && data.radar && Array.isArray(data.radar.past) ? data.radar.past : [];
           const recentFrames = past.slice(-12), latest = recentFrames[recentFrames.length - 1];
           if (!data.host || !latest || !latest.path) throw new Error('empty');
-          const z = 7, { tx, ty, fx, fy } = latLonToTile(locationConfig.lat, locationConfig.lon, z);
+          const z = 7, { tx, ty } = latLonToTile(locationConfig.lat, locationConfig.lon, z);
           const frameKey = `${recentFrames.map((f) => f.path).join(',')}/${z}/${tx}/${ty}`;
           if (!force && frameKey === liveRadar.lastKey && liveRadar.status === 'READY' && liveRadar.frames.length) { liveRadar.fetchedAt = now; return; }
           liveRadar.host = data.host; liveRadar.framePath = latest.path; liveRadar.lastKey = frameKey; liveRadar.fetchedAt = now;
-          const offsets = [-1, 0, 1], builtFrames = [];
-          for (const frameItem of recentFrames) {
-            const frameCanvas = document.createElement('canvas'); frameCanvas.width = 256; frameCanvas.height = 256;
-            const fCtx = frameCanvas.getContext('2d'); let loadedTiles = 0;
-            await Promise.all(offsets.flatMap((dx) => offsets.map((dy) => {
-              const url = `${data.host}${frameItem.path}/256/${z}/${tx + dx}/${ty + dy}/2/1_1.png`;
-              return new Promise((resolve) => {
-                const cached = liveRadar.tiles.get(url);
-                if (cached && cached.complete && cached.naturalWidth > 0) { loadedTiles++; return resolve(); }
-                const img = new Image();
-                img.onload = () => { liveRadar.tiles.set(url, img); loadedTiles++; resolve(); };
-                img.onerror = () => resolve(); img.src = url;
-              });
-            })));
-            if (loadedTiles === 0) continue;
-            const centerShiftX = 128 - fx * 256, centerShiftY = 128 - fy * 256;
-            let hasEchoPixels = false;
-            offsets.forEach((dx) => offsets.forEach((dy) => {
-              const url = `${data.host}${frameItem.path}/256/${z}/${tx + dx}/${ty + dy}/2/1_1.png`;
-              const img = liveRadar.tiles.get(url);
-              if (img && img.complete && img.naturalWidth > 0) {
-                fCtx.drawImage(img, centerShiftX + dx * 256, centerShiftY + dy * 256, 256, 256);
-                hasEchoPixels = true;
+
+          let builtFrames = await buildRainViewerFramesAt(data.host, recentFrames, locationConfig.lat, locationConfig.lon, z);
+          let sourceMode = 'LOCAL', sourceLabel = 'LOCAL', fallbackNote = '';
+
+          if (!builtFrames.length) {
+            for (const spot of STORM_HOTSPOTS) {
+              const spotFrames = await buildRainViewerFramesAt(data.host, recentFrames, spot.lat, spot.lon, 6);
+              if (spotFrames.length) {
+                builtFrames = spotFrames;
+                sourceMode = 'HOTSPOT';
+                sourceLabel = spot.code;
+                fallbackNote = 'LOCAL CLEAR';
+                break;
               }
-            }));
-            if (!hasEchoPixels) continue;
-            let passedAlphaCheck = true;
-            try {
-              const sample = fCtx.getImageData(0, 0, 256, 256).data;
-              let nonZeroAlpha = 0;
-              for (let p = 3; p < sample.length; p += 64) {
-                if (sample[p] > 18) { nonZeroAlpha++; if (nonZeroAlpha > 20) break; }
-              }
-              if (nonZeroAlpha <= 20) passedAlphaCheck = false;
-            } catch (_) {
-              passedAlphaCheck = true;
             }
-            if (!passedAlphaCheck) continue;
-            fCtx.save(); fCtx.globalCompositeOperation = 'source-atop'; fCtx.fillStyle = 'rgba(77, 255, 94, 0.24)'; fCtx.fillRect(0, 0, 256, 256); fCtx.restore();
-            builtFrames.push({ canvas: frameCanvas, time: frameItem.time || 0, path: frameItem.path });
           }
+
+          if (!builtFrames.length) {
+            const alt = await tryAlternateRadarSource(Math.floor(now / 1000));
+            if (alt && alt.frames.length) {
+              builtFrames = alt.frames;
+              sourceMode = 'ALT-SRC';
+              sourceLabel = alt.code;
+              fallbackNote = 'NO RAINVIEWER ECHO';
+            }
+          }
+
           while (liveRadar.tiles.size > 140) liveRadar.tiles.delete(liveRadar.tiles.keys().next().value);
           if (!builtFrames.length) throw new Error('no-frames');
-          liveRadar.frames = builtFrames; liveRadar.frameIdx = 0; liveRadar.lastStepAt = now;
-          radarCompCtx.clearRect(0, 0, 256, 256); radarCompCtx.drawImage(builtFrames[builtFrames.length - 1].canvas, 0, 0);
+          liveRadar.frames = builtFrames;
+          liveRadar.frameIdx = 0;
+          liveRadar.lastStepAt = now;
+          liveRadar.sourceMode = sourceMode;
+          liveRadar.sourceLabel = sourceLabel;
+          liveRadar.fallbackNote = fallbackNote;
+          radarCompCtx.clearRect(0, 0, 256, 256);
+          radarCompCtx.drawImage(builtFrames[builtFrames.length - 1].canvas, 0, 0);
           liveRadar.status = 'READY';
+          logRadarSourceChange(sourceMode, sourceLabel, fallbackNote);
         } catch (_) {
+          const alt = await tryAlternateRadarSource(Math.floor(now / 1000));
+          if (alt && alt.frames.length) {
+            liveRadar.frames = alt.frames;
+            liveRadar.frameIdx = 0;
+            liveRadar.lastStepAt = now;
+            liveRadar.sourceMode = 'ALT-SRC';
+            liveRadar.sourceLabel = alt.code;
+            liveRadar.fallbackNote = 'MANIFEST FALLBACK';
+            liveRadar.status = 'READY';
+            logRadarSourceChange('ALT-SRC', alt.code, 'MANIFEST FALLBACK');
+            return;
+          }
           liveRadar.status = liveRadar.frames.length ? 'CACHED' : 'FALLBACK';
           if (now - liveRadar.lastFallbackLogAt > 120000) {
             liveRadar.lastFallbackLogAt = now;
@@ -3142,9 +3274,19 @@
             });
           }
 
-          if (drewTile && cal.radarTimestampEnabled !== false && liveRadar.frames.length) {
-            const activeEntry = liveRadar.frames[liveRadar.frameIdx % liveRadar.frames.length];
-            drawRadarFrameTimestamp(rackCtx, { ...sc, clipR }, activeEntry);
+          if (drewTile) {
+            if (liveRadar.sourceMode && liveRadar.sourceMode !== 'LOCAL') {
+              rackCtx.save();
+              rackCtx.font = 'bold 9px "Courier New", monospace';
+              rackCtx.fillStyle = 'rgba(255, 190, 59, 0.92)';
+              rackCtx.textAlign = 'center';
+              rackCtx.fillText(`${liveRadar.sourceMode}:${liveRadar.sourceLabel}`, sc.cx, sc.cy - Math.round(clipR * 0.68));
+              rackCtx.restore();
+            }
+            if (cal.radarTimestampEnabled !== false && liveRadar.frames.length) {
+              const activeEntry = liveRadar.frames[liveRadar.frameIdx % liveRadar.frames.length];
+              drawRadarFrameTimestamp(rackCtx, { ...sc, clipR }, activeEntry);
+            }
           } else if (!drewTile) {
             rackCtx.font = 'bold 10px "Courier New", monospace';
             rackCtx.fillStyle = 'rgba(158, 255, 171, 0.92)';
@@ -3478,6 +3620,7 @@
           { id: 'gpsLed', label: 'GPS LED', x: cal.gpsLed.x, y: cal.gpsLed.y, obj: cal.gpsLed, kind: 'xy' },
           { id: 'scope', label: 'SCOPE', x: sc.cx, y: sc.cy, obj: sc, kind: 'cxy' },
           { id: 'scopeClipR', label: 'SCOPE CLIP R', x: sc.cx + clipR, y: sc.cy, obj: sc, kind: 'scopeRadius' },
+          { id: 'radarTimestamp', label: 'WX TIME PILL', x: getRadarTimestampAnchor().x, y: getRadarTimestampAnchor().y, obj: cal.radarTimestamp, kind: 'radarTs' },
           { id: 'clock', label: 'CLOCK', x: cal.clock.x, y: cal.clock.y, obj: cal.clock, kind: 'xy' },
           { id: 'vuLeft', label: 'VU-A', x: cal.vuLeft.cx, y: cal.vuLeft.cy, obj: cal.vuLeft, kind: 'cxy' },
           { id: 'vuRight', label: 'VU-B', x: cal.vuRight.cx, y: cal.vuRight.cy, obj: cal.vuRight, kind: 'cxy' },
@@ -3499,6 +3642,7 @@
         if (!active) { calReadoutEl.textContent = 'ANCHOR: NONE · ARROWS 1PX · SHIFT+ARROWS 10PX · ENTER RELEASE'; return; }
         if (active.kind === 'arc') { calReadoutEl.textContent = `${active.label} (${Math.round(active.obj[active.arcKey] || 0)}PX) · ARROWS 1PX · SHIFT+ARROWS 10PX · ENTER RELEASE`; return; }
         if (active.kind === 'scopeRadius') { calReadoutEl.textContent = `${active.label} (${Math.round(active.obj.clipR || active.obj.r || 126)}PX) · ARROWS 1PX · SHIFT+ARROWS 10PX · ENTER RELEASE`; return; }
+        if (active.kind === 'radarTs') { calReadoutEl.textContent = `${active.label} (${Math.round(active.obj.offsetX || 0)}, ${Math.round(active.obj.offsetY || 0)}) · ARROWS 1PX · SHIFT+ARROWS 10PX · ENTER RELEASE`; return; }
         if (active.kind === 'c64Anchor') { calReadoutEl.textContent = `${active.label} (${active.obj.xRatio.toFixed(3)}, ${active.obj.yRatio.toFixed(3)}) · ARROWS 1PX · SHIFT+ARROWS 10PX · ENTER RELEASE`; return; }
         calReadoutEl.textContent = `${active.label} (${active.x}, ${active.y}) · ARROWS 1PX · SHIFT+ARROWS 10PX · ENTER RELEASE`;
       }
@@ -3560,6 +3704,10 @@
         } else if (handle.kind === 'scopeRadius') {
           const maxR = Math.max(80, handle.obj.r || 220);
           handle.obj.clipR = Math.max(20, Math.min(maxR, Math.round((handle.obj.clipR || 126) + dx)));
+        } else if (handle.kind === 'radarTs') {
+          const maxOff = Math.max(40, (cal.scope.clipR || cal.scope.r || 126) - 14);
+          handle.obj.offsetX = Math.max(-maxOff, Math.min(maxOff, Math.round((handle.obj.offsetX || 0) + dx)));
+          handle.obj.offsetY = Math.max(-maxOff, Math.min(maxOff, Math.round((handle.obj.offsetY || 0) + dy)));
         } else if (handle.kind === 'xy') { handle.obj.x += dx; handle.obj.y += dy; }
         else { handle.obj.cx += dx; handle.obj.cy += dy; }
       }
@@ -3596,6 +3744,10 @@
         else if (draggingHandle.kind === 'scopeRadius') {
           const maxR = Math.max(80, draggingHandle.obj.r || 220);
           draggingHandle.obj.clipR = Math.max(20, Math.min(maxR, Math.round(Math.hypot(pt.x - draggingHandle.obj.cx, pt.y - draggingHandle.obj.cy))));
+        } else if (draggingHandle.kind === 'radarTs') {
+          const maxOff = Math.max(40, (cal.scope.clipR || cal.scope.r || 126) - 14);
+          draggingHandle.obj.offsetX = Math.max(-maxOff, Math.min(maxOff, pt.x - cal.scope.cx));
+          draggingHandle.obj.offsetY = Math.max(-maxOff, Math.min(maxOff, pt.y - cal.scope.cy));
         } else if (draggingHandle.kind === 'xy') { draggingHandle.obj.x = pt.x; draggingHandle.obj.y = pt.y; }
         else { draggingHandle.obj.cx = pt.x; draggingHandle.obj.cy = pt.y; }
         updateCalHudReadout();
