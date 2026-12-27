@@ -470,7 +470,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.51';
+      const APP_VERSION = 'v1.50';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2852,8 +2852,7 @@
           liveRadar.frameIdx = (liveRadar.frameIdx + 1) % liveRadar.frames.length;
           if (sim.mode === 'NWS_BUCKHALL' && prevIdx === liveRadar.frames.length - 1 && liveRadar.frameIdx === 0 && now - liveRadar.lastLoopWrapLoggedAt > 45000) {
             liveRadar.lastLoopWrapLoggedAt = now;
-            const loopSrcTag = liveRadar.sourceMode === 'LOCAL' ? liveRadar.sourceMode : liveRadar.sourceLabel;
-            pushWxLog(`RADAR LOOP: ${liveRadar.frames.length} FRAMES RECYCLED (${loopSrcTag})`, '#5ce8ff', 'WX');
+            pushWxLog(`RADAR LOOP: ${liveRadar.frames.length} FRAMES RECYCLED (${liveRadar.sourceMode}:${liveRadar.sourceLabel})`, '#5ce8ff', 'WX');
           }
         }
         const bootP = getColdBootProgress(now);
