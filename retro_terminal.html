@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.66';
+      const APP_VERSION = 'v1.67';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -1762,7 +1762,7 @@
         const airKey = `${airMode}|${sim.liveFlights.length}`;
         if (opts.force || airKey !== lastTelemetryStatus.airspace) {
           lastTelemetryStatus.airspace = airKey;
-          if (sim.mode !== 'NWS_BUCKHALL') {
+          if (sim.mode !== 'NWS_BUCKHALL' && sim.mode !== 'ANOMALY') {
             pushLog(
               `AIRSPACE FEED: ${airMode} (${sim.liveFlights.length} TRACKS)`,
               '#5ce8ff',
@@ -2454,6 +2454,85 @@
         { tag: 'CHRONO', color: '#ffbe3b', lines: ['STRATUM-1 DRIFT OFFSET // +412 US SKEW', 'GPS/NTP HOLDOVER WARNING ACTIVE', 'BUS CLOCK PHASE RESYNC IN PROGRESS'] },
         { tag: 'TAPE-ECC', color: '#4dff5e', lines: ['CORRECTABLE PARITY BURST ON BLOCK READ', 'RETRY COUNTER INCREMENTED // SYNDROME CLEAN', 'BAD SECTOR REMAPPED TO SPARE TRACK'] }
       ];
+      const ANOMALY_STREAM_LINES = {
+        SOLAR: [
+          'GOES-18 XRS 0.1-0.8nm FLUX RISING // 2.4e-4 W/m^2',
+          'CORONAL MASS EJECTION HALO ESTIMATED @ 1,180 KM/S',
+          'DST INDEX DIPPING // -48 nT RING CURRENT BUILDUP',
+          'SWPC PROTON FLUX (>10 MeV) ELEVATED // S1 WATCH',
+          'SOLAR WIND SPEED 610 KM/S // IMF Bz -11.4 nT',
+          'WRAP: X-RAY FLUX SUBSIDING // RESUMING AEGIS-84 TELEMETRY'
+        ],
+        SEISMIC: [
+          'S-WAVE ARRIVAL TIMED // SHEAR VELOCITY 3.6 KM/S',
+          'MOMENT TENSOR SOLUTION UPDATING // STRIKE-SLIP',
+          'STRONG-MOTION ACCELEROGRAPH CLIP CHECK [OK]',
+          'LOCAL AFTERSHOCK SEQUENCE DETECTED // 3 EVENTS',
+          'CODA ATTENUATION NOMINAL // ARRAY-03 LOCKED',
+          'WRAP: CODA COMPLETE // ARRAY-03 SENSORS NOMINAL'
+        ],
+        'SEC-OPS': [
+          'FIREWALL DROPPING OFFENDING /24 SUBNETS',
+          'SSH/TELNET HONEYPOT CAPTURED 14 PROBE TOKENS',
+          'KERNEL AUDIT RING BUFFER ROTATED // ZERO ROOTKITS',
+          'UPSTREAM PEER WITHDREW FLAPPING ROUTE',
+          'WATCHDOG VERIFIED SIGNED CONFIG SNAPSHOT',
+          'WRAP: TRACE ISOLATED // PERIMETER SECURED'
+        ],
+        'DEEP-SP': [
+          'DOPPLER TRACKER LOCKED ON 1420.4056 MHZ',
+          'AUTOCORRELATION FFT PEAK +18.2 dB ABOVE NOISE',
+          'BAROCENTRIC TIME CORRECTION APPLIED // DE-CHIRP OK',
+          'FEED-B CRYOGENIC LNA TEMP 14.2K // STABLE',
+          'ARCHIVING RAW SPECTRUM FRAME TO TAPE BUFFER',
+          'WRAP: CARRIER DRIFT LOST // SNAPSHOT SAVED'
+        ],
+        ORBIT: [
+          'SLANT RANGE DECREASING // ELEVATION PASSING 38°',
+          'S-BAND CARRIER LOCK ACQUIRED // 2245.0 MHZ',
+          'ATTITUDE REACTION WHEELS WITHIN TORQUE LIMIT',
+          'TCA APPROACHING // DOPPLER RATE -2.1 KHZ/S',
+          'SOLAR ARRAY BUS CURRENT 18.6A // NOMINAL',
+          'WRAP: LOS REACHED // PASS ARCHIVED'
+        ],
+        'WOW-RF': [
+          'CHARACTER SEQUENCE 6EQUJ5 VERIFIED IN BIN-4',
+          'SECOND-PASS CONFIRMATION NEGATIVE // TRANSIENT',
+          'SIDELOBE REJECTION CHECK PASSED // NO TERRESTRIAL ID',
+          'BASELINE NOISE FLOOR RESTORED TO -111 dBm',
+          'WRAP: 6EQUJ5 CAPTURE CLOSED'
+        ],
+        'ORBIT-AOS': [
+          'AZIMUTH TRACKER SLEWING // TRACKING LEO BEACON',
+          'REED-SOLOMON FEC DECODER LOCKED // 0 BIT ERRORS',
+          'MAX ELEVATION REACHED // TELEMETRY DUMP ACTIVE',
+          'WRAP: PASS TELEMETRY COMMITTED'
+        ],
+        'WX-SQUALL': [
+          'MESONET STATION REPORTS 41KT PEAK GUST',
+          'DEWPOINT SPREAD NARROWING // CONVECTIVE OUTFLOW',
+          'RADAR VELOCITY COUPLET CHECK // ROTATION LOW',
+          'WRAP: GUST FRONT CLEARED // AEGIS-84 ACTIVE'
+        ],
+        'RF-JAM': [
+          'SWEEPING NOTCH CENTER TO 148.550 MHZ',
+          'INTERMODULATION PRODUCTS SUPPRESSED -26 dB',
+          'CARRIER-TO-INTERFERENCE RATIO RECOVERING',
+          'WRAP: NOTCH FILTER LOCKED'
+        ],
+        CHRONO: [
+          'PPS EDGE DELTA MEASURED // +194 US -> +42 US',
+          'RUBIDIUM OSCILLATOR WARMUP LOCK VERIFIED',
+          'PHASE-LOCKED LOOP DAMPING FACTOR NOMINAL',
+          'WRAP: STRATUM-1 SYNC COMPLETE'
+        ],
+        'TAPE-ECC': [
+          'RE-READING TRACK 07 WITH OFFSET HEAD BIAS',
+          'SYNDROME POLYNOMIAL CONVERGED // 2 BITS FIXED',
+          'VERIFYING CRC32 ON REMAPPED SECTOR BLOCK',
+          'WRAP: ECC RECOVERY FINISHED'
+        ]
+      };
       const ANOMALY_WRAP_LINES = {
         SOLAR: ['X-RAY FLUX SUBSIDING // RESUMING AEGIS-84 TELEMETRY'], SEISMIC: ['CODA COMPLETE // ARRAY-03 SENSORS NOMINAL'], 'SEC-OPS': ['TRACE ISOLATED // PERIMETER SECURED'],
         'DEEP-SP': ['CARRIER DRIFT LOST // SNAPSHOT SAVED'], ORBIT: ['LOS REACHED // PASS ARCHIVED'], 'WOW-RF': ['6EQUJ5 CAPTURE CLOSED'],
@@ -3171,6 +3250,16 @@
         if (sim.collapsePhase === 'NONE' && !sim.coldBootQueue && now >= sim.nextLineAt) {
           sim.nextLineAt = now + 1300 + Math.random() * 700;
           if (sim.mode === 'AEGIS_84') pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
+          else if (sim.mode === 'ANOMALY' && sim.anomalyEvent) {
+            sim.nextLineAt = now + 2200 + Math.random() * 1400;
+            const ev = sim.anomalyEvent;
+            const pool = ANOMALY_STREAM_LINES[ev.type] || ANOMALY_STREAM_LINES.SOLAR;
+            const idx = (ev._streamIdx || 0) % pool.length;
+            ev._streamIdx = idx + 1;
+            const ln = pool[idx];
+            const isWrap = ln.startsWith('WRAP:');
+            pushLog(isWrap ? ln.replace(/^WRAP:\s*/, '') : ln, isWrap ? '#4dff5e' : (ev.color || '#ffbe3b'), ev.tag || ev.type);
+          }
           else if (sim.mode === 'TAPE_VAULT' && sim.activeStory) {
             sim.nextLineAt = now + 2600 + Math.random() * 1400;
             const st = sim.activeStory; st.block += 256;
