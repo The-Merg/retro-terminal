@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.64';
+      const APP_VERSION = 'v1.65';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2780,7 +2780,7 @@
         },
         {
           id: 'BIOS_RAM_POST',
-          title: 'SYSTEM BOOT v1.0.0 // BIOS REV 2.1',
+          title: 'SYSTEM BOOT {{APP_VERSION}} // BIOS REV 2.1',
           clockCode: 'BIOS',
           durationMs: 8000,
           lines: [
@@ -2996,9 +2996,10 @@
           const progressBarStyle = barStyles[pickVariation('initial_boot_bar_style', barStyles.length)];
           const bootScopeStyles = ['CAL_SWEEP', 'LOCK_FLASH'];
           const bootScopeStyle = bootScopeStyles[pickVariation('initial_boot_scope_style', bootScopeStyles.length)];
+          const resolvedBootTitle = String(prof.title || '').replace(/\{\{APP_VERSION\}\}/g, APP_VERSION);
           sim.bootState = {
             profileId: prof.id,
-            title: prof.title,
+            title: resolvedBootTitle,
             clockCode: prof.clockCode,
             lines: prof.lines,
             meterLabel: prof.meterLabel,
@@ -3011,7 +3012,7 @@
             holdAfterMs: bootHoldMs,
             completedAt: null
           };
-          sim.activeStory = { title: prof.title, clockCode: prof.clockCode };
+          sim.activeStory = { title: resolvedBootTitle, clockCode: prof.clockCode };
           sim.modeDurationMs = prof.durationMs + bootHoldMs + 600;
           sim.logLines = [];
           sim.ledStates.BUFFER = true;
