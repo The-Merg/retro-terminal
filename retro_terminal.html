@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.58';
+      const APP_VERSION = 'v1.59';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2966,6 +2966,10 @@
           if (wasOff) triggerCrtPowerOn(950);
           const prof = pickBootProfile();
           const bootHoldMs = randomBetweenMs(2200, 5000);
+          const barStyles = ['SOLID', 'BLOCKS', 'THIN_LINES'];
+          const progressBarStyle = barStyles[pickVariation('initial_boot_bar_style', barStyles.length)];
+          const bootScopeStyles = ['CAL_SWEEP', 'LOCK_FLASH'];
+          const bootScopeStyle = bootScopeStyles[pickVariation('initial_boot_scope_style', bootScopeStyles.length)];
           sim.bootState = {
             profileId: prof.id,
             title: prof.title,
@@ -2974,6 +2978,8 @@
             meterLabel: prof.meterLabel,
             ledStyle: prof.ledStyle,
             scopeStyle: prof.scopeStyle,
+            bootScopeStyle,
+            progressBarStyle,
             startedAt: performance.now(),
             durationMs: prof.durationMs,
             holdAfterMs: bootHoldMs,
@@ -3470,9 +3476,33 @@
           crtCtx.strokeStyle = '#4dff5e';
           crtCtx.lineWidth = 2;
           crtCtx.strokeRect(barX, barY, barW, barH);
-          const fillW = Math.max(4, Math.round((barW - 8) * p));
+          const innerX = barX + 4, innerY = barY + 4, innerW = Math.max(8, barW - 8), innerH = Math.max(6, barH - 8);
+          const barStyle = bs.progressBarStyle || 'SOLID';
           crtCtx.fillStyle = '#4dff5e';
-          crtCtx.fillRect(barX + 4, barY + 4, fillW, barH - 8);
+          if (barStyle === 'BLOCKS') {
+            const totalBlocks = 20;
+            const gap = 4;
+            const blockW = Math.max(4, Math.floor((innerW - gap * (totalBlocks - 1)) / totalBlocks));
+            const litBlocks = Math.round(p * totalBlocks);
+            for (let b = 0; b < totalBlocks; b++) {
+              const bx = innerX + b * (blockW + gap);
+              crtCtx.fillStyle = b < litBlocks ? '#4dff5e' : 'rgba(77, 255, 94, 0.16)';
+              crtCtx.fillRect(bx, innerY, blockW, innerH);
+            }
+          } else if (barStyle === 'THIN_LINES') {
+            const lineCount = 44;
+            const step = innerW / lineCount;
+            const litCount = Math.round(p * lineCount);
+            for (let l = 0; l < lineCount; l++) {
+              const lx = Math.round(innerX + l * step);
+              const lw = Math.max(2, Math.floor(step * 0.42));
+              crtCtx.fillStyle = l < litCount ? '#4dff5e' : 'rgba(77, 255, 94, 0.18)';
+              crtCtx.fillRect(lx, innerY, lw, innerH);
+            }
+          } else {
+            const fillW = Math.max(4, Math.round(innerW * p));
+            crtCtx.fillRect(innerX, innerY, fillW, innerH);
+          }
           crtCtx.font = getTerminalFontString(18, true);
           crtCtx.fillStyle = '#5ce8ff';
           crtCtx.textAlign = 'left';
@@ -3649,7 +3679,136 @@
             if (bootP === null && !sim.brownoutActive && sim.ledStates.INTRUSION && (Math.floor(now / 160) % 2 === 0)) drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 1.0);
             return;
           }
-          if (bootP !== null) {
+          if (bootInitP !== null && sim.bootState) {
+          const scopeStyle = sim.bootState.bootScopeStyle || 'CAL_SWEEP';
+          if (scopeStyle === 'LOCK_FLASH') {
+            const pulseR = clipR * (0.18 + 0.72 * ((bootInitP * 2.2) % 1));
+            rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.30)';
+            [0.32, 0.64, 0.94].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
+            rackCtx.strokeStyle = bootInitP >= 0.99 ? '#4dff5e' : '#5ce8ff';
+            rackCtx.lineWidth = bootInitP >= 0.99 ? 3.0 : 2.0;
+            rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, bootInitP >= 0.99 ? clipR * 0.92 : pulseR, 0, Math.PI * 2); rackCtx.stroke();
+            if (bootInitP >= 0.98) {
+              const flashAlpha = Math.max(0, 0.35 * (0.5 + 0.5 * Math.sin(now * 0.015)));
+              rackCtx.fillStyle = `rgba(77, 255, 94, ${flashAlpha.toFixed(3)})`;
+              rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * 0.92, 0, Math.PI * 2); rackCtx.fill();
+            }
+          } else {
+            const ang = bootInitP * Math.PI * 6;
+            rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.35)';
+            [0.35, 0.7, 0.96].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
+            rackCtx.strokeStyle = '#5ce8ff';
+            rackCtx.lineWidth = 2.2;
+            rackCtx.beginPath();
+            rackCtx.moveTo(sc.cx, sc.cy);
+            rackCtx.lineTo(sc.cx + Math.cos(ang) * clipR * Math.min(1, 0.25 + bootInitP * 0.85), sc.cy + Math.sin(ang) * clipR * Math.min(1, 0.25 + bootInitP * 0.85));
+            rackCtx.stroke();
+          }
+        } else if (sim.mode === 'MATRIX_RAIN') {
+          const mr = sim.matrixRain;
+          const locked = mr && (mr.phase === 'TRACE_LOCK' || mr.phase === 'OUTRO_HOMAGE');
+          rackCtx.strokeStyle = locked ? 'rgba(92,232,255,0.65)' : 'rgba(77,255,94,0.35)';
+          const rTight = locked ? 0.35 + 0.15 * Math.sin(now * 0.01) : 0.78;
+          [rTight, 0.94].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
+          for (let c = -3; c <= 3; c++) {
+            const x = sc.cx + c * 24;
+            const yOff = ((now * (0.06 + Math.abs(c) * 0.015) + c * 40) % (clipR * 2)) - clipR;
+            rackCtx.fillStyle = locked ? '#5ce8ff' : '#4dff5e';
+            rackCtx.fillRect(x - 1, sc.cy + yOff - 12, 2, 24);
+          }
+        } else if (sim.mode === 'WOPR_DIALOUT') {
+          rackCtx.strokeStyle = '#4dff5e'; rackCtx.lineWidth = 2; rackCtx.beginPath();
+          for (let x = -clipR; x <= clipR; x += 3) {
+            const n = x / clipR;
+            const carrier = Math.sin(n * Math.PI * 10 + now * 0.025) * 18 + Math.sin(n * Math.PI * 4 - now * 0.012) * 14;
+            const y = carrier * Math.cos(n * Math.PI * 0.5);
+            if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y);
+          }
+          rackCtx.stroke();
+        } else if (sim.mode === 'PACKET_NODE') {
+          rackCtx.strokeStyle = 'rgba(77,255,94,0.35)'; rackCtx.beginPath(); rackCtx.moveTo(sc.cx - clipR, sc.cy + 16); rackCtx.lineTo(sc.cx + clipR, sc.cy + 16); rackCtx.stroke();
+          rackCtx.strokeStyle = '#4dff5e'; rackCtx.lineWidth = 2; rackCtx.beginPath();
+          for (let x = -clipR; x <= clipR; x += 6) {
+            const spike = Math.sin(x * 0.18 + now * 0.018) > 0.72 ? -Math.abs(Math.sin(x * 0.5 + now * 0.03)) * 58 : 0;
+            if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + 16 + spike); else rackCtx.lineTo(sc.cx + x, sc.cy + 16 + spike);
+          }
+          rackCtx.stroke();
+        } else if (sim.mode === 'TAPE_VAULT') {
+          const rot = now * 0.0022;
+          [-38, 38].forEach((ox, idx) => {
+            const rx = sc.cx + ox, ry = sc.cy, dir = idx === 0 ? 1 : -1;
+            rackCtx.strokeStyle = '#5ce8ff'; rackCtx.lineWidth = 2;
+            rackCtx.beginPath(); rackCtx.arc(rx, ry, 28, 0, Math.PI * 2); rackCtx.stroke();
+            for (let s = 0; s < 3; s++) {
+              const a = rot * dir + (s * Math.PI * 2) / 3;
+              rackCtx.beginPath(); rackCtx.moveTo(rx, ry); rackCtx.lineTo(rx + Math.cos(a) * 26, ry + Math.sin(a) * 26); rackCtx.stroke();
+            }
+          });
+        } else if (sim.mode === 'VECTOR_SCOPE') {
+          const ph = (sim.activeStory && sim.activeStory.phase) || now * 0.0014;
+          rackCtx.strokeStyle = '#5ce8ff'; rackCtx.lineWidth = 2; rackCtx.beginPath();
+          for (let t = 0; t <= Math.PI * 2 + 0.05; t += 0.05) {
+            const x = sc.cx + Math.sin(3 * t + ph) * clipR * 0.72, y = sc.cy + Math.sin(4 * t) * clipR * 0.72;
+            if (t === 0) rackCtx.moveTo(x, y); else rackCtx.lineTo(x, y);
+          }
+          rackCtx.stroke();
+        } else if (sim.mode === 'TELETEXT_MAG') {
+          for (let i = -3; i <= 3; i++) {
+            const barY = sc.cy + i * 24;
+            const pulse = ((now * 0.06 + (i + 3) * 28) % (clipR * 1.8)) - clipR * 0.9;
+            rackCtx.fillStyle = i % 2 === 0 ? 'rgba(255,190,59,0.55)' : 'rgba(92,232,255,0.55)';
+            rackCtx.fillRect(sc.cx - clipR * 0.7, barY - 4, clipR * 1.4, 8);
+            rackCtx.fillStyle = '#eafff0';
+            rackCtx.fillRect(sc.cx + pulse - 8, barY - 5, 16, 10);
+          }
+        } else if (sim.mode === 'DEMOSCENE_PLASMA') {
+          for (let b = 0; b < 9; b++) {
+            const by = sc.cy - clipR + ((b * 28 + now * 0.09) % (clipR * 2));
+            rackCtx.fillStyle = b % 3 === 0 ? 'rgba(92,232,255,0.55)' : b % 3 === 1 ? 'rgba(255,190,59,0.55)' : 'rgba(77,255,94,0.55)';
+            rackCtx.fillRect(sc.cx - clipR, by, clipR * 2, 12);
+          }
+        } else if (sim.mode === 'RANGE_HOLD' && sim.activeStory) {
+          const isHold = !!sim.activeStory.holdPhase;
+          const pct = Math.max(0.05, Math.min(1, (sim.activeStory.tMinusSec || 120) / 420));
+          rackCtx.strokeStyle = isHold ? '#ffbe3b' : '#4dff5e'; rackCtx.lineWidth = 4;
+          rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * 0.78, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * pct); rackCtx.stroke();
+          rackCtx.font = 'bold 14px "Courier New", monospace'; rackCtx.textAlign = 'center';
+          rackCtx.fillStyle = isHold ? '#ffbe3b' : '#4dff5e';
+          rackCtx.fillText(isHold ? 'HOLD' : 'COUNT', sc.cx, sc.cy + 5);
+          rackCtx.textAlign = 'left';
+        } else if (sim.mode === 'ANOMALY' && sim.anomalyEvent) {
+          const ev = sim.anomalyEvent;
+          if (ev.type === 'SEISMIC') {
+            rackCtx.strokeStyle = '#ff8844'; rackCtx.lineWidth = 2; rackCtx.beginPath();
+            for (let x = -clipR; x <= clipR; x += 4) {
+              const amp = 10 + Math.abs(Math.sin(x * 0.14 + now * 0.02)) * (28 + (ev.intensity || 0.5) * 42);
+              const y = Math.sin(x * 0.45 + now * 0.04) * amp;
+              if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y);
+            }
+            rackCtx.stroke();
+          } else if (ev.type === 'RF-JAM') {
+            rackCtx.strokeStyle = '#ff5544'; rackCtx.lineWidth = 1.8; rackCtx.beginPath();
+            for (let x = -clipR; x <= clipR; x += 4) {
+              const notch = Math.abs(x) < 18 ? 0.15 : 1.0;
+              const y = ((Math.random() - 0.5) * 58) * notch;
+              if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y);
+            }
+            rackCtx.stroke();
+          } else if (ev.type === 'ORBIT' || ev.type === 'ORBIT-AOS') {
+            const prog = ((now - ev.startedAt) / Math.max(1, ev.endsAt - ev.startedAt)) % 1;
+            const ang = Math.PI - prog * Math.PI;
+            rackCtx.strokeStyle = 'rgba(125,255,179,0.45)'; rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy + 28, clipR * 0.72, Math.PI, 0); rackCtx.stroke();
+            rackCtx.fillStyle = '#7dffb3'; rackCtx.beginPath(); rackCtx.arc(sc.cx + Math.cos(ang) * clipR * 0.72, sc.cy + 28 - Math.sin(ang) * clipR * 0.72, 5, 0, Math.PI * 2); rackCtx.fill();
+          } else {
+            rackCtx.strokeStyle = ev.color || '#ffbe3b'; rackCtx.lineWidth = 2; rackCtx.beginPath();
+            for (let x = -clipR; x <= clipR; x += 5) {
+              const burst = Math.exp(-Math.pow((x - Math.sin(now * 0.002) * 32) / 18, 2)) * 64;
+              const y = 26 - burst - Math.abs(Math.sin(x * 0.25 + now * 0.015)) * 18;
+              if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y);
+            }
+            rackCtx.stroke();
+          }
+        } else if (bootP !== null) {
             if (led.id === 'POWER' && bootP > 0.05) { drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 0.95); return; }
             if (bootP >= 0.72) { drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 0.75 + (bootP - 0.72) * 0.8); return; }
             if (idx === chaseIdx % cal.leds.length || idx === (chaseIdx - 1 + cal.leds.length) % cal.leds.length) drawRealisticLed(rackCtx, led.x, led.y, led.r, '255, 190, 59', 0.95);
