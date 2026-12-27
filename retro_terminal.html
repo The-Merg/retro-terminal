@@ -470,7 +470,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.52';
+      const APP_VERSION = 'v1.53';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -1908,7 +1908,7 @@
       const liveRadar = {
         host: '', framePath: '', fetchedAt: 0, lastKey: '', status: 'IDLE', lastFallbackLogAt: 0,
         sourceMode: 'LOCAL', sourceLabel: 'LOCAL', sourceZoom: 7, fallbackNote: '', lastLoggedSourceKey: '', lastLoopWrapLoggedAt: 0,
-        tiles: new Map(), frames: [], frameIdx: 0, lastStepAt: 0, composite: document.createElement('canvas')
+        tiles: new Map(), frames: [], frameIdx: 0, lastStepAt: 0, lastWxHeartbeatAt: 0, composite: document.createElement('canvas')
       };
       liveRadar.composite.width = 256; liveRadar.composite.height = 256;
       const radarCompCtx = liveRadar.composite.getContext('2d');
@@ -2155,6 +2155,13 @@
         return cells;
       }
 
+      function getWxConditionBucket(code) {
+        if (code >= 95) return 'THUNDERSTORM';
+        if (code >= 61) return 'PRECIPITATION';
+        if (code >= 3) return 'OVERCAST';
+        return 'CLEAR/FAIR';
+      }
+
       function buildLiveWxTitle(wx) {
         const cond = wx && wx.condition ? wx.condition : 'CLEAR/FAIR', temp = Number.isFinite(wx && wx.tempF) ? `${wx.tempF}°F` : '--°F';
         const gust = Number.isFinite(wx && wx.gustKt) ? `${wx.gustKt}KT` : '--KT', baro = Number.isFinite(wx && wx.pressureHpa) ? `${wx.pressureHpa} hPa` : '---- hPa';
@@ -2178,14 +2185,23 @@
             const cur = (await res.json()).current || {};
             const tempF = Math.round(cur.temperature_2m ?? 44), gustKt = Math.round(cur.wind_gusts_10m ?? 14), pressureHpa = Math.round(cur.surface_pressure ?? 1016), code = Number(cur.weather_code ?? 1);
             const prevWx = sim.liveWx || {};
+            const nextCond = getWxConditionBucket(code);
+            const prevCond = getWxConditionBucket(Number(prevWx.weatherCode ?? code));
             const hasPrevWx = Number.isFinite(prevWx.pressureHpa) && Number.isFinite(prevWx.gustKt);
             const baroDelta = hasPrevWx ? (pressureHpa - prevWx.pressureHpa) : 0;
             const gustDelta = hasPrevWx ? (gustKt - prevWx.gustKt) : 0;
-            sim.liveWx = { tempF, gustKt, pressureHpa, weatherCode: code, condition: code >= 95 ? 'THUNDERSTORM' : code >= 61 ? 'PRECIPITATION' : code >= 3 ? 'OVERCAST' : 'CLEAR/FAIR', stormCells: buildStormCellsFromWeather(gustKt, pressureHpa, code) };
-            if (sim.mode === 'NWS_BUCKHALL' && hasPrevWx && (Math.abs(baroDelta) >= 2 || Math.abs(gustDelta) >= 5)) {
-              const baroSign = baroDelta >= 0 ? '+' : '';
-              const gustSign = gustDelta >= 0 ? '+' : '';
-              pushWxLog(`WX DELTA: BARO ${baroSign}${baroDelta} hPa · GUST ${gustSign}${gustDelta} KT`, '#ffbe3b', 'WX');
+            const tempDelta = Number.isFinite(prevWx.tempF) ? (tempF - prevWx.tempF) : 0;
+            sim.liveWx = { tempF, gustKt, pressureHpa, weatherCode: code, condition: nextCond, stormCells: buildStormCellsFromWeather(gustKt, pressureHpa, code) };
+            if (sim.mode === 'NWS_BUCKHALL') {
+              if (prevWx.weatherCode !== undefined && nextCond !== prevCond) {
+                pushWxLog(`WX COND: ${prevCond} -> ${nextCond}`, '#ffbe3b', 'WX');
+              }
+              if (hasPrevWx && (Math.abs(baroDelta) >= 2 || Math.abs(gustDelta) >= 5 || Math.abs(tempDelta) >= 3)) {
+                const baroSign = baroDelta >= 0 ? '+' : '';
+                const gustSign = gustDelta >= 0 ? '+' : '';
+                const tempSign = tempDelta >= 0 ? '+' : '';
+                pushWxLog(`WX DELTA: BARO ${baroSign}${baroDelta} hPa · GUST ${gustSign}${gustDelta} KT · TEMP ${tempSign}${tempDelta}F`, '#ffbe3b', 'WX');
+              }
             }
             if (sim.mode === 'NWS_BUCKHALL' && sim.activeStory) sim.activeStory.title = buildLiveWxTitle(sim.liveWx);
             pollLiveRadarTiles(opts.forceRadar === true);
@@ -2585,10 +2601,23 @@
             pushWxLog(`SCENARIO: ${WX_SCENARIOS[pickVariation('wx', WX_SCENARIOS.length)]}`, '#5ce8ff', 'WX');
           }
           if (liveRadar.frames.length) {
+            const z = liveRadar.sourceZoom || 7;
+            const firstTime = liveRadar.frames[0]?.time || 0;
             const newestTime = liveRadar.frames[liveRadar.frames.length - 1]?.time || 0;
-            const ageLabel = newestTime ? formatRadarFrameStamp(newestTime, performance.now()) : 'LIVE';
-            pushWxLog(`RADAR FRAMES: ${liveRadar.frames.length} @ Z${liveRadar.sourceZoom || 7} // ${ageLabel}`, '#5ce8ff', 'WX');
+            const spanMin = (firstTime && newestTime) ? Math.max(1, Math.round((newestTime - firstTime) / 60)) : 0;
+            const stepMs = Math.max(500, Math.round(15000 / liveRadar.frames.length));
+            const ageLabel = newestTime ? formatRadarFrameStamp(newestTime, Date.now()) : 'LIVE';
+            pushWxLog(`RADAR FRAMES: ${liveRadar.frames.length} @ Z${z} // ${ageLabel}`, '#5ce8ff', 'WX');
+            if (spanMin > 0) {
+              pushWxLog(`LOOP WINDOW: -${spanMin}m -> NOW // ${stepMs}ms/FRAME`, '#4dff5e', 'WX');
+            }
+            if (Number.isFinite(locationConfig.lat) && Number.isFinite(locationConfig.lon)) {
+              const t = latLonToTile(locationConfig.lat, locationConfig.lon, z);
+              const cacheAge = liveRadar.fetchedAt ? formatAgeMin(liveRadar.fetchedAt) : 'FRESH';
+              pushWxLog(`TILE GRID: Z${z} ${t.tx}/${t.ty} // CACHE ${cacheAge}`, '#5ce8ff', 'WX');
+            }
           }
+          liveRadar.lastWxHeartbeatAt = performance.now();
         } else if (newMode === 'AIRSPACE_RADAR') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
           sim.radarPaintedIcaos.clear();
@@ -2855,6 +2884,12 @@
             const loopSrcTag = liveRadar.sourceMode === 'LOCAL' ? liveRadar.sourceMode : liveRadar.sourceLabel;
             pushWxLog(`RADAR LOOP: ${liveRadar.frames.length} FRAMES RECYCLED (${loopSrcTag})`, '#5ce8ff', 'WX');
           }
+        }
+        if (sim.mode === 'NWS_BUCKHALL' && liveRadar.frames.length && now - (liveRadar.lastWxHeartbeatAt || 0) >= 45000) {
+          liveRadar.lastWxHeartbeatAt = now;
+          const fNum = (liveRadar.frameIdx % liveRadar.frames.length) + 1;
+          const refreshLeftSec = Math.max(0, Math.round((5 * 60 * 1000 - (Date.now() - (liveRadar.fetchedAt || Date.now()))) / 1000));
+          pushWxLog(`WX POLL: FRAME ${fNum}/${liveRadar.frames.length} // NEXT REFRESH ~${refreshLeftSec}s`, '#4dff5e', 'WX');
         }
         const bootP = getColdBootProgress(now);
         const pwrScale = bootP !== null ? Math.max(0.15, bootP) : (sim.brownoutActive ? Math.max(0.15, 1 - sim.drainProgress * 0.75) : 1);
