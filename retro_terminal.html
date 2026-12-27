@@ -2854,12 +2854,20 @@
         } else {
           crtCtx.font = getTerminalFontString(19, false);
           const lineH = 27, topPad = 58, bottomGuard = 10;
-          const wrapped = [];
-          sim.logLines.slice(-60).forEach((e) => {
-            wrapLinesToWidth(crtCtx, `[${e.ts}] ${e.text}`, safeW).forEach((seg, i) => {
-              wrapped.push({ text: i === 0 ? seg : `           ${seg}`, color: e.color || '#4dff5e' });
+          const logSlice = sim.logLines.slice(-60);
+          const lastLogEntry = logSlice[logSlice.length - 1];
+          const logCacheKey = `${cal.terminalFont}|${safeW}|${logSlice.length}|${lastLogEntry ? `${lastLogEntry.ts}|${lastLogEntry.text}` : ''}`;
+          if (!renderCrtScreen._wrappedCache || renderCrtScreen._wrappedKey !== logCacheKey) {
+            const wrapped = [];
+            logSlice.forEach((e) => {
+              wrapLinesToWidth(crtCtx, `[${e.ts}] ${e.text}`, safeW).forEach((seg, i) => {
+                wrapped.push({ text: i === 0 ? seg : `           ${seg}`, color: e.color || '#4dff5e' });
+              });
             });
-          });
+            renderCrtScreen._wrappedKey = logCacheKey;
+            renderCrtScreen._wrappedCache = wrapped;
+          }
+          const wrapped = renderCrtScreen._wrappedCache;
           const maxVis = Math.max(1, Math.floor((ts.h - topPad - bottomGuard) / lineH));
           const visibleRows = wrapped.slice(-maxVis);
           crtCtx.save();
@@ -3019,10 +3027,16 @@
           rackCtx.strokeStyle = 'rgba(92,232,255,0.28)';
           [0.33, 0.66, 0.95].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
 
-          // Smooth conical phosphor afterglow wedge
-          const wedgeGrad = rackCtx.createRadialGradient(sc.cx, sc.cy, 4, sc.cx, sc.cy, clipR);
-          wedgeGrad.addColorStop(0, 'rgba(77, 255, 94, 0.24)');
-          wedgeGrad.addColorStop(1, 'rgba(77, 255, 94, 0.02)');
+          // Smooth conical phosphor afterglow wedge (cached per geometry)
+          const wedgeKey = `${sc.cx}|${sc.cy}|${clipR}`;
+          if (!renderRackInstruments._wedgeGrad || renderRackInstruments._wedgeKey !== wedgeKey) {
+            const g = rackCtx.createRadialGradient(sc.cx, sc.cy, 4, sc.cx, sc.cy, clipR);
+            g.addColorStop(0, 'rgba(77, 255, 94, 0.24)');
+            g.addColorStop(1, 'rgba(77, 255, 94, 0.02)');
+            renderRackInstruments._wedgeKey = wedgeKey;
+            renderRackInstruments._wedgeGrad = g;
+          }
+          const wedgeGrad = renderRackInstruments._wedgeGrad;
           rackCtx.save();
           rackCtx.fillStyle = wedgeGrad;
           rackCtx.beginPath();
@@ -3457,7 +3471,13 @@
       });
       window.addEventListener('mouseup', () => { draggingHandle = null; });
 
+      let lastOverlayStateKey = '';
       function renderOverlayLayer() {
+        const spriteReadyKey = `${SWITCH_SPRITES.down ? 1 : 0}${SWITCH_SPRITES.up ? 1 : 0}${SWITCH_SPRITES.sfxOff ? 1 : 0}`;
+        const overlayKey = `${calibrationMode ? 1 : 0}|${selectedAnchorId || ''}|${cal.crtScanlines ? 1 : 0}|${cal.terminalFont}|${sfxEnabled ? 1 : 0}|${spriteReadyKey}|${cal.crtQuad.tl.x},${cal.crtQuad.tl.y},${cal.crtQuad.tr.x},${cal.crtQuad.tr.y},${cal.crtQuad.br.x},${cal.crtQuad.br.y},${cal.crtQuad.bl.x},${cal.crtQuad.bl.y}|${cal.crtArcs.top},${cal.crtArcs.bottom},${cal.crtArcs.left},${cal.crtArcs.right}|${cal.scope.cx},${cal.scope.cy},${cal.scope.clipR || cal.scope.r}`;
+        if (!calibrationMode && overlayKey === lastOverlayStateKey) return;
+        lastOverlayStateKey = overlayKey;
+
         overlayCtx.clearRect(0, 0, 1920, 1080);
         const hw = cal.hardwareControls;
         if (!cal.crtScanlines) drawNativeSpriteAtAnchor(overlayCtx, SWITCH_SPRITES.down, hw.toggleDown);
