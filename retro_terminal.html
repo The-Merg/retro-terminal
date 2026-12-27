@@ -1175,7 +1175,7 @@
         const zipLoc = await geocodeZipCode(locationConfig.zip);
         if (zipLoc) {
           locationConfig.lat = zipLoc.lat; locationConfig.lon = zipLoc.lon;
-          locationConfig.label = locationConfig.gpsEnabled ? `ZIP-FALLBACK ${zipLoc.label}` : zipLoc.label;
+          locationConfig.label = zipLoc.label;
           locationConfig.status = locationConfig.gpsEnabled ? 'FALLBACK_ZIP' : 'LOCKED';
           saveLocationConfig(); syncTelemetryStatusLog('LOCK'); return zipLoc;
         }
@@ -1709,8 +1709,12 @@
 
         if (opts.force || gpsKey !== lastTelemetryStatus.gps) {
           lastTelemetryStatus.gps = gpsKey;
+          const cleanLabel = gpsLabel.replace(/^ZIP-FALLBACK\s+/i, '');
+          const gpsSummary = gpsStatus === 'FALLBACK_ZIP'
+            ? `FALLBACK // ${cleanLabel}`
+            : `${gpsStatus} // ${cleanLabel}`;
           pushLog(
-            `GPS ${reason}: ${gpsStatus} // ${gpsLabel}`,
+            `GPS ${reason}: ${gpsSummary}`,
             '#5ce8ff',
             'GPS'
           );
@@ -2674,7 +2678,19 @@
       function getTerminalFontString(sizePx, bold = false) { return `${bold ? 'bold ' : ''}${sizePx}px ${cal.terminalFont === 'VT_TERM' ? '"Consolas", "Lucida Console", monospace' : '"Courier New", Courier, monospace'}`; }
       function drawProminentCrtScanlines(ctx, x, y, w, h) {
         if (!cal.crtScanlines) return;
-        ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.44)'; for (let sy = Math.floor(y); sy < y + h; sy += 3) ctx.fillRect(x, sy, w, 1.5); ctx.restore();
+        if (!drawProminentCrtScanlines._pattern) {
+          const patCanvas = document.createElement('canvas');
+          patCanvas.width = 4;
+          patCanvas.height = 3;
+          const pCtx = patCanvas.getContext('2d');
+          pCtx.fillStyle = 'rgba(0,0,0,0.44)';
+          pCtx.fillRect(0, 0, 4, 1.5);
+          drawProminentCrtScanlines._pattern = ctx.createPattern(patCanvas, 'repeat');
+        }
+        ctx.save();
+        ctx.fillStyle = drawProminentCrtScanlines._pattern || 'rgba(0,0,0,0.44)';
+        ctx.fillRect(x, y, w, h);
+        ctx.restore();
       }
       function applyCrtOutput(sourceCanvas, bounds) {
         if (cal.crtCurved === true && crtWebGl) {
@@ -2905,20 +2921,33 @@
       /* ---------------------------------------------------------
          Rack Instruments, Scope & Clock
       --------------------------------------------------------- */
+      const ledSpriteCache = new Map();
       function drawRealisticLed(ctx, cx, cy, r, rgbString, intensity = 1) {
         const [red, green, blue] = String(rgbString || '77, 255, 94').split(',').map((v) => Number(v.trim()) || 0);
         const k = Math.max(0.08, Math.min(1.2, intensity));
-        ctx.save();
-        const halo = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, r * 2.8);
-        halo.addColorStop(0, `rgba(${red}, ${green}, ${blue}, ${(0.42 * k).toFixed(3)})`);
-        halo.addColorStop(1, `rgba(${red}, ${green}, ${blue}, 0)`);
-        ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, r * 2.8, 0, Math.PI * 2); ctx.fill();
-        const core = ctx.createRadialGradient(cx - r * 0.22, cy - r * 0.22, r * 0.08, cx, cy, r);
-        core.addColorStop(0, `rgba(255, 255, 242, ${(0.96 * Math.min(1, k)).toFixed(3)})`);
-        core.addColorStop(0.38, `rgba(${red}, ${green}, ${blue}, ${(0.98 * Math.min(1, k)).toFixed(3)})`);
-        core.addColorStop(1, `rgba(${Math.round(red * 0.45)}, ${Math.round(green * 0.45)}, ${Math.round(blue * 0.45)}, 0.92)`);
-        ctx.fillStyle = core; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
-        ctx.restore();
+        const qK = Math.round(k * 10) / 10;
+        const key = `${red},${green},${blue}|${r}|${qK}`;
+        let sprite = ledSpriteCache.get(key);
+        if (!sprite) {
+          const pad = Math.ceil(r * 2.8);
+          sprite = document.createElement('canvas');
+          sprite.width = pad * 2;
+          sprite.height = pad * 2;
+          const sCtx = sprite.getContext('2d');
+          const halo = sCtx.createRadialGradient(pad, pad, r * 0.35, pad, pad, r * 2.8);
+          halo.addColorStop(0, `rgba(${red}, ${green}, ${blue}, ${(0.42 * qK).toFixed(3)})`);
+          halo.addColorStop(1, `rgba(${red}, ${green}, ${blue}, 0)`);
+          sCtx.fillStyle = halo; sCtx.beginPath(); sCtx.arc(pad, pad, r * 2.8, 0, Math.PI * 2); sCtx.fill();
+          const core = sCtx.createRadialGradient(pad - r * 0.22, pad - r * 0.22, r * 0.08, pad, pad, r);
+          core.addColorStop(0, `rgba(255, 255, 242, ${(0.96 * Math.min(1, qK)).toFixed(3)})`);
+          core.addColorStop(0.38, `rgba(${red}, ${green}, ${blue}, ${(0.98 * Math.min(1, qK)).toFixed(3)})`);
+          core.addColorStop(1, `rgba(${Math.round(red * 0.45)}, ${Math.round(green * 0.45)}, ${Math.round(blue * 0.45)}, 0.92)`);
+          sCtx.fillStyle = core; sCtx.beginPath(); sCtx.arc(pad, pad, r, 0, Math.PI * 2); sCtx.fill();
+          if (ledSpriteCache.size > 160) ledSpriteCache.clear();
+          ledSpriteCache.set(key, sprite);
+        }
+        const half = sprite.width * 0.5;
+        ctx.drawImage(sprite, Math.round(cx - half), Math.round(cy - half));
       }
 
       function computeBrownoutRackEnvelope(now) {
@@ -3467,7 +3496,9 @@
           draggingHandle.obj.clipR = Math.max(20, Math.min(maxR, Math.round(Math.hypot(pt.x - draggingHandle.obj.cx, pt.y - draggingHandle.obj.cy))));
         } else if (draggingHandle.kind === 'xy') { draggingHandle.obj.x = pt.x; draggingHandle.obj.y = pt.y; }
         else { draggingHandle.obj.cx = pt.x; draggingHandle.obj.cy = pt.y; }
-        updateCalHudReadout(); saveCalibration();
+        updateCalHudReadout();
+        clearTimeout(window._calSaveTimer);
+        window._calSaveTimer = setTimeout(saveCalibration, 120);
       });
       window.addEventListener('mouseup', () => { draggingHandle = null; });
 
