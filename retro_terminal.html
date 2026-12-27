@@ -470,7 +470,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.41';
+      const APP_VERSION = 'v1.42';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -1968,14 +1968,18 @@
               }
             }));
             if (!hasEchoPixels) continue;
+            let passedAlphaCheck = true;
             try {
               const sample = fCtx.getImageData(0, 0, 256, 256).data;
               let nonZeroAlpha = 0;
               for (let p = 3; p < sample.length; p += 64) {
                 if (sample[p] > 18) { nonZeroAlpha++; if (nonZeroAlpha > 20) break; }
               }
-              if (nonZeroAlpha <= 20) continue;
-            } catch (_) {}
+              if (nonZeroAlpha <= 20) passedAlphaCheck = false;
+            } catch (_) {
+              passedAlphaCheck = true;
+            }
+            if (!passedAlphaCheck) continue;
             fCtx.save(); fCtx.globalCompositeOperation = 'source-atop'; fCtx.fillStyle = 'rgba(77, 255, 94, 0.24)'; fCtx.fillRect(0, 0, 256, 256); fCtx.restore();
             builtFrames.push({ canvas: frameCanvas, time: frameItem.time || 0, path: frameItem.path });
           }
@@ -3074,28 +3078,50 @@
           for (let x = -clipR; x <= clipR; x += 3) { const y = 18 - Math.exp(-Math.pow((x - dX) / 14, 2)) * 68; if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y); }
           rackCtx.stroke();
         } else if (sim.mode === 'NWS_BUCKHALL') {
-          rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.22)';
-          [0.33, 0.66, 0.95].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
+          const wxSweep = ((now * 0.00018) % 1) * Math.PI * 2;
+          const wxTrailArc = 0.55;
+          const wxWedgeKey = `${sc.cx}|${sc.cy}|${clipR}`;
+          if (!renderRackInstruments._wxWedgeGrad || renderRackInstruments._wxWedgeKey !== wxWedgeKey) {
+            const g = rackCtx.createRadialGradient(sc.cx, sc.cy, 4, sc.cx, sc.cy, clipR);
+            g.addColorStop(0, 'rgba(77, 255, 94, 0.22)');
+            g.addColorStop(1, 'rgba(77, 255, 94, 0.02)');
+            renderRackInstruments._wxWedgeKey = wxWedgeKey;
+            renderRackInstruments._wxWedgeGrad = g;
+          }
+
           let drewTile = false;
           if ((liveRadar.status === 'READY' || liveRadar.status === 'CACHED') && liveRadar.frames.length) {
             const activeEntry = liveRadar.frames[liveRadar.frameIdx % liveRadar.frames.length];
             if (activeEntry && activeEntry.canvas) {
+              rackCtx.save();
+              rackCtx.globalAlpha = 0.88;
               rackCtx.drawImage(activeEntry.canvas, sc.cx - clipR, sc.cy - clipR, clipR * 2, clipR * 2);
+              rackCtx.restore();
               drewTile = true;
             }
-            if (cal.radarTimestampEnabled !== false && activeEntry) drawRadarFrameTimestamp(rackCtx, { ...sc, clipR }, activeEntry);
           }
-          if (!drewTile) {
-            const wxSweep = ((now * 0.00018) % 1) * Math.PI * 2;
-            rackCtx.save();
-            rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.45)';
-            rackCtx.lineWidth = 1.4;
-            rackCtx.beginPath();
-            rackCtx.moveTo(sc.cx, sc.cy);
-            rackCtx.lineTo(sc.cx + Math.cos(wxSweep) * clipR, sc.cy + Math.sin(wxSweep) * clipR);
-            rackCtx.stroke();
-            rackCtx.restore();
 
+          // Subtle radar range rings
+          rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.26)';
+          [0.33, 0.66, 0.95].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
+
+          // Conical phosphor sweep wedge + beam
+          rackCtx.save();
+          rackCtx.fillStyle = renderRackInstruments._wxWedgeGrad;
+          rackCtx.beginPath();
+          rackCtx.moveTo(sc.cx, sc.cy);
+          rackCtx.arc(sc.cx, sc.cy, clipR, wxSweep - wxTrailArc, wxSweep, false);
+          rackCtx.closePath();
+          rackCtx.fill();
+          rackCtx.strokeStyle = 'rgba(158, 255, 171, 0.82)';
+          rackCtx.lineWidth = 1.6;
+          rackCtx.beginPath();
+          rackCtx.moveTo(sc.cx, sc.cy);
+          rackCtx.lineTo(sc.cx + Math.cos(wxSweep) * clipR, sc.cy + Math.sin(wxSweep) * clipR);
+          rackCtx.stroke();
+          rackCtx.restore();
+
+          if (!drewTile) {
             const cells = Array.isArray(sim.liveWx.stormCells) && sim.liveWx.stormCells.length
               ? sim.liveWx.stormCells
               : buildStormCellsFromWeather(sim.liveWx.gustKt, sim.liveWx.pressureHpa, sim.liveWx.weatherCode);
@@ -3104,18 +3130,24 @@
               const ang = (cell.angleRad || 0) + now * 0.000045;
               const cxCell = sc.cx + Math.cos(ang) * dist;
               const cyCell = sc.cy + Math.sin(ang) * dist;
-              const rCell = Math.max(10, (cell.radiusPx || 16) * 0.72);
+              const rCell = Math.max(11, (cell.radiusPx || 16) * 0.78);
               const pulse = 0.72 + 0.28 * Math.sin(now * 0.002 + idx);
               rackCtx.fillStyle = cell.dbz >= 40
-                ? `rgba(255, 190, 59, ${(0.22 * pulse).toFixed(3)})`
-                : `rgba(77, 255, 94, ${(0.18 * pulse).toFixed(3)})`;
+                ? `rgba(255, 190, 59, ${(0.28 * pulse).toFixed(3)})`
+                : `rgba(77, 255, 94, ${(0.24 * pulse).toFixed(3)})`;
               rackCtx.beginPath(); rackCtx.arc(cxCell, cyCell, rCell, 0, Math.PI * 2); rackCtx.fill();
-              rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.35)';
-              rackCtx.lineWidth = 1;
+              rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.45)';
+              rackCtx.lineWidth = 1.1;
               rackCtx.stroke();
             });
+          }
+
+          if (drewTile && cal.radarTimestampEnabled !== false && liveRadar.frames.length) {
+            const activeEntry = liveRadar.frames[liveRadar.frameIdx % liveRadar.frames.length];
+            drawRadarFrameTimestamp(rackCtx, { ...sc, clipR }, activeEntry);
+          } else if (!drewTile) {
             rackCtx.font = 'bold 10px "Courier New", monospace';
-            rackCtx.fillStyle = 'rgba(158, 255, 171, 0.9)';
+            rackCtx.fillStyle = 'rgba(158, 255, 171, 0.92)';
             rackCtx.textAlign = 'center';
             rackCtx.fillText('NO PRECIP // SYNTH', sc.cx, sc.cy + Math.round(clipR * 0.62));
             rackCtx.textAlign = 'left';
