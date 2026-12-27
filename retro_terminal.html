@@ -470,7 +470,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.43';
+      const APP_VERSION = 'v1.44';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2549,6 +2549,10 @@
           liveRadar.frameIdx = 0; liveRadar.lastStepAt = performance.now(); pollLiveRadarTiles(false);
           sim.wxWrapLine = WX_WRAP_LINES[pickVariation('wx_wrap', WX_WRAP_LINES.length)];
           sim.activeStory = { title: buildLiveWxTitle(sim.liveWx), clockCode: pickSceneClockCode('NWS_BUCKHALL', null) };
+          const initialWxSrc = liveRadar.status === 'READY'
+            ? (liveRadar.sourceMode === 'LOCAL' ? 'RAINVIEWER LOCAL' : `${liveRadar.sourceMode}:${liveRadar.sourceLabel}`)
+            : 'SCANNING / FALLBACK';
+          pushLog(`RADAR SRC: ${initialWxSrc}`, '#5ce8ff', 'WX');
           pushLog(`SCENARIO: ${WX_SCENARIOS[pickVariation('wx', WX_SCENARIOS.length)]}`, '#5ce8ff', 'WX');
         } else if (newMode === 'AIRSPACE_RADAR') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
@@ -2974,7 +2978,15 @@
         crtCtx.save(); crtCtx.globalAlpha = Math.max(0.08, computeBrownoutDimFactor(now));
         const ts = cal.textSafe, safeW = Math.max(240, ts.w - Math.max(9, ((cal.crtArcs.right || 12) + 12) * 0.5));
         crtCtx.fillStyle = bootP !== null ? '#5ce8ff' : (sim.brownoutActive ? '#ffbe3b' : '#4dff5e'); crtCtx.font = getTerminalFontString(20, true);
-        const modeTitle = bootP !== null ? 'COLD BOOT // SUBSYSTEM SELF-TEST' : (sim.activeStory ? sim.activeStory.title : 'AEGIS-84 TELEMETRY CONSOLE');
+        const radarSourceTag = liveRadar.status === 'READY'
+          ? (liveRadar.sourceMode === 'LOCAL' ? 'RAINVIEWER LOCAL' : `RAINVIEWER ${liveRadar.sourceMode}:${liveRadar.sourceLabel}`)
+          : (liveRadar.status === 'CACHED' ? `RAINVIEWER CACHED:${liveRadar.sourceLabel || 'LOCAL'}` : 'SYNTHETIC FALLBACK');
+        const rawModeTitle = bootP !== null
+          ? 'COLD BOOT // SUBSYSTEM SELF-TEST'
+          : (sim.mode === 'NWS_BUCKHALL'
+            ? `${buildLiveWxTitle(sim.liveWx)} [${radarSourceTag}]`
+            : (sim.activeStory ? sim.activeStory.title : 'AEGIS-84 TELEMETRY CONSOLE'));
+        const modeTitle = rawModeTitle;
         const renderedTitle = wrapLinesToWidth(crtCtx, modeTitle, safeW)[0] || modeTitle;
         crtCtx.textAlign = 'left';
         crtCtx.fillText(renderedTitle, ts.x, ts.y + 22);
