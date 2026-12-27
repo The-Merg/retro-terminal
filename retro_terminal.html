@@ -1169,7 +1169,7 @@
           const gps = await requestBrowserGps();
           if (gps) {
             locationConfig.lat = gps.lat; locationConfig.lon = gps.lon; locationConfig.label = gps.label; locationConfig.status = 'LOCKED';
-            saveLocationConfig(); return gps;
+            saveLocationConfig(); syncTelemetryStatusLog('LOCK'); return gps;
           }
         }
         const zipLoc = await geocodeZipCode(locationConfig.zip);
@@ -1177,10 +1177,10 @@
           locationConfig.lat = zipLoc.lat; locationConfig.lon = zipLoc.lon;
           locationConfig.label = locationConfig.gpsEnabled ? `ZIP-FALLBACK ${zipLoc.label}` : zipLoc.label;
           locationConfig.status = locationConfig.gpsEnabled ? 'FALLBACK_ZIP' : 'LOCKED';
-          saveLocationConfig(); return zipLoc;
+          saveLocationConfig(); syncTelemetryStatusLog('LOCK'); return zipLoc;
         }
         locationConfig.status = 'OFF'; locationConfig.label = 'UNSET';
-        saveLocationConfig(); return null;
+        saveLocationConfig(); syncTelemetryStatusLog('OFF'); return null;
       }
 
       /* ---------------------------------------------------------
@@ -1693,6 +1693,77 @@
       }
 
       /* ---------------------------------------------------------
+         Status-Change Telemetry Logger
+      --------------------------------------------------------- */
+      const lastTelemetryStatus = {
+        gps: '',
+        proxy: '',
+        airspace: ''
+      };
+
+      function getWorkerHostLabel() {
+        if (!openSkyConfig || !openSkyConfig.connected || !openSkyConfig.workerUrl) {
+          return '';
+        }
+        try {
+          return new URL(openSkyConfig.workerUrl).host;
+        } catch (_) {
+          return openSkyConfig.workerUrl;
+        }
+      }
+
+      function syncTelemetryStatusLog(reason = 'UPDATE', opts = {}) {
+        const gpsEnabled = locationConfig.gpsEnabled !== false;
+        const gpsStatus = gpsEnabled ? (locationConfig.status || 'SCANNING') : 'DISABLED';
+        const gpsLabel = locationConfig.label || 'UNSET';
+        const gpsKey = `${gpsStatus}|${gpsLabel}`;
+
+        if (opts.force || gpsKey !== lastTelemetryStatus.gps) {
+          lastTelemetryStatus.gps = gpsKey;
+          pushLog(
+            `GPS ${reason}: ${gpsStatus} // ${gpsLabel}`,
+            gpsStatus === 'LOCKED' ? '#4dff5e' : '#5ce8ff',
+            'GPS'
+          );
+        }
+
+        const hasWorker = !!(openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl);
+        const proxyKey = hasWorker
+          ? `CONNECTED|${getWorkerHostLabel()}|${openSkyConfig.apiKey ? 'KEY' : 'NOKEY'}`
+          : `DISCONNECTED|${locationConfig.simulateAirspace ? 'SIM' : 'OFFLINE'}`;
+
+        if (opts.force || proxyKey !== lastTelemetryStatus.proxy) {
+          lastTelemetryStatus.proxy = proxyKey;
+          if (hasWorker) {
+            pushLog(
+              `AIRSPACE PROXY: CONNECTED // ${getWorkerHostLabel()} (${openSkyConfig.apiKey ? 'KEY SET' : 'NO KEY'})`,
+              '#4dff5e',
+              'AIR'
+            );
+          } else {
+            pushLog(
+              locationConfig.simulateAirspace
+                ? 'AIRSPACE PROXY: DISCONNECTED // SIM FALLBACK ARMED'
+                : 'AIRSPACE PROXY: DISCONNECTED // OFFLINE',
+              '#ffbe3b',
+              'AIR'
+            );
+          }
+        }
+
+        const airMode = getAirspaceModeLabel();
+        const airKey = `${airMode}|${sim.liveFlights.length}`;
+        if (opts.force || airKey !== lastTelemetryStatus.airspace) {
+          lastTelemetryStatus.airspace = airKey;
+          pushLog(
+            `AIRSPACE FEED: ${airMode} (${sim.liveFlights.length} TRACKS)`,
+            airMode === 'LIVE' ? '#4dff5e' : (airMode === 'SIM' ? '#ffbe3b' : '#5ce8ff'),
+            'AIR'
+          );
+        }
+      }
+
+      /* ---------------------------------------------------------
          AEGIS-84 Telemetry Pool (50 Lines + Jitter + Anti-Repeater)
       --------------------------------------------------------- */
       const AEGIS_TELEMETRY_LINES = [
@@ -2055,6 +2126,7 @@
             sim.liveFlights = [];
             sim.flightSource = 'OFFLINE';
           }
+          syncTelemetryStatusLog('POLL');
           return;
         }
 
@@ -2066,6 +2138,7 @@
             sim.liveFlights = fresh.flights.map((f) => ({ ...f, trail: [], lastSweepHitAt: 0 }));
             sim.flightSource = fresh.source || 'CACHED';
             sim.flightCacheUpdatedAt = fresh.ts;
+            syncTelemetryStatusLog('POLL');
             return;
           }
         }
@@ -2087,16 +2160,7 @@
             sim.liveFlights = [];
             sim.flightSource = 'OFFLINE';
           }
-          if (nowMs - lastAirFallbackLogAt > 120000) {
-            lastAirFallbackLogAt = nowMs;
-            pushLog(
-              sim.flightSource === 'SIM'
-                ? 'FEED MODE: SIM // WORKER NOT CONNECTED'
-                : 'FEED MODE: OFFLINE // CONNECT AIRSPACE WORKER IN SETTINGS',
-              '#ffbe3b',
-              'AIR'
-            );
-          }
+          syncTelemetryStatusLog('POLL');
           return;
         }
 
@@ -2123,17 +2187,12 @@
             sim.liveFlights = [];
             sim.flightSource = 'EMPTY';
             saveFlightCache([], 'EMPTY');
-            const now = Date.now();
-            if (now - lastEmptyAirLogAt > 120000) {
-              lastEmptyAirLogAt = now;
-              pushLog('FEED MODE: EMPTY // NO TRAFFIC DETECTED IN SECTOR', '#5ce8ff', 'AIR');
-            }
           }
+          syncTelemetryStatusLog('POLL');
           return;
         } catch (_) {}
 
         airspaceBackoffUntil = Date.now() + 2 * 60 * 1000;
-        const now = Date.now();
         const cached = loadFreshFlightCache(15 * 60 * 1000);
         if (cached && cached.flights.length && cached.source !== 'SIM') {
           sim.liveFlights = cached.flights.map((f) => ({ ...f, trail: [], lastSweepHitAt: 0 }));
@@ -2146,16 +2205,7 @@
           sim.liveFlights = [];
           sim.flightSource = 'OFFLINE';
         }
-        if (now - lastAirFallbackLogAt > 120000) {
-          lastAirFallbackLogAt = now;
-          pushLog(
-            sim.flightSource === 'CACHED'
-              ? `FEED MODE: CACHED (${formatAgeMin(sim.flightCacheUpdatedAt)}) // WORKER UNAVAILABLE`
-              : (sim.flightSource === 'SIM' ? 'FEED MODE: SIM // WORKER UNAVAILABLE' : 'FEED MODE: OFFLINE // WORKER UNAVAILABLE'),
-            '#ffbe3b',
-            'AIR'
-          );
-        }
+        syncTelemetryStatusLog('POLL');
       }
 
       let gpsPermissionRecheckTimer = null;
@@ -2415,6 +2465,7 @@
       }
 
       setMode('AEGIS_84', { silent: true });
+      syncTelemetryStatusLog('INIT', { force: true });
 
       function getColdBootProgress(now) {
         if (sim.collapsePhase !== 'COLD_BOOT') return null;
@@ -3131,6 +3182,7 @@
         openSkyConfig = { workerUrl, apiKey, connected: true };
         saveOpenSkyConfig(openSkyConfig);
         syncOpenSkySettingsUi();
+        syncTelemetryStatusLog('PROXY');
         settingsStatusEl.textContent = 'Airspace Worker proxy connected (proxy key hidden).';
         airspaceBackoffUntil = 0;
         pollOverheadAirspace(true);
@@ -3140,6 +3192,7 @@
         openSkyConfig = { workerUrl: '', apiKey: '', connected: false };
         saveOpenSkyConfig(openSkyConfig);
         syncOpenSkySettingsUi();
+        syncTelemetryStatusLog('PROXY');
         settingsStatusEl.textContent = 'Airspace Worker proxy disconnected.';
       });
 
@@ -3247,6 +3300,7 @@
         gameConfigs = draftGames.filter((g) => g.name.trim());
         saveTerminalState();
         closeSettingsModal();
+        syncTelemetryStatusLog('CFG');
         if (prevCurved !== nextCurved) pushLog(`CRT CURVE -> ${nextCurved ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
         if (prevSfx !== nextSfx) pushLog(`SOUND F/X -> ${nextSfx ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
         if (prevSimAir !== nextSimAir) {
