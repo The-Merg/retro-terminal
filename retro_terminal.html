@@ -771,6 +771,12 @@
       const rackCtx = rackCanvas.getContext('2d');
       const overlayCtx = overlayCanvas.getContext('2d');
 
+      const scopeDecayCanvas = document.createElement('canvas');
+      scopeDecayCanvas.width = 320;
+      scopeDecayCanvas.height = 320;
+      const scopeDecayCtx = scopeDecayCanvas.getContext('2d');
+      let lastScopeDecayAt = 0;
+
       const settingsBackdropEl = document.getElementById('settings-backdrop');
       const curvedToggleEl = document.getElementById('cfg-crt-curved');
       const sfxToggleEl = document.getElementById('cfg-sfx-enabled');
@@ -2572,7 +2578,7 @@
 
         const prevSweep = sim.radarSweepRad || 0;
         const twoPi = Math.PI * 2;
-        sim.radarSweepRad = ((now * 0.00041) % 1) * twoPi;
+        sim.radarSweepRad = ((now * 0.00024) % 1) * twoPi;
         if (sim.radarSweepRad < prevSweep) sim.radarPaintedIcaos.clear();
 
         if (sim.liveFlights.length) {
@@ -2581,7 +2587,9 @@
           const sweepB = normAngle(sim.radarSweepRad);
           const crossesSweep = (angle) => {
             const a = normAngle(angle);
-            return sweepA <= sweepB ? (a >= sweepA && a <= sweepB) : (a >= sweepA || a <= sweepB);
+            const delta = normAngle(sweepB - a);
+            const stepSpan = normAngle(sweepB - sweepA);
+            return delta <= Math.max(0.02, stepSpan * 0.65);
           };
 
           sim.liveFlights.forEach((f) => {
@@ -3051,15 +3059,43 @@
             rackCtx.textAlign = 'left';
           }
         } else {
-          const baseAmp = 34 * (sim.brownoutActive ? Math.max(0.18, 1 - env.dp * 0.75) : 1);
-          const waveAmp = baseAmp * (1 - flattenT * 0.92), noiseAmp = flattenT * (2.5 + env.dp * 5.5) * (env.erratic ? 1.8 : 1), droopY = flattenT * (env.dp * 16);
-          rackCtx.globalAlpha = sim.brownoutActive ? Math.max(0.18, env.factor) : 1;
-          rackCtx.strokeStyle = sim.brownoutActive ? '#ffbe3b' : '#4dff5e'; rackCtx.lineWidth = flattenT > 0.6 ? 1.5 : 2.2; rackCtx.beginPath();
-          for (let x = -clipR; x <= clipR; x += 4) {
-            const norm = x / clipR, y = droopY + Math.sin(norm * Math.PI * 4 + now * 0.008) * waveAmp * Math.cos(norm * Math.PI * 0.5) + (Math.random() - 0.5) * noiseAmp;
-            if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y);
+          const dW = scopeDecayCanvas.width;
+          const dH = scopeDecayCanvas.height;
+          const dCx = dW * 0.5;
+          const dCy = dH * 0.5;
+          const scaleR = (dW * 0.5) / Math.max(1, clipR);
+
+          if (now - lastScopeDecayAt >= 30) {
+            lastScopeDecayAt = now;
+            scopeDecayCtx.save();
+            scopeDecayCtx.globalCompositeOperation = 'destination-out';
+            scopeDecayCtx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+            scopeDecayCtx.fillRect(0, 0, dW, dH);
+            scopeDecayCtx.restore();
           }
-          rackCtx.stroke();
+
+          const baseAmp = 34 * (sim.brownoutActive ? Math.max(0.18, 1 - env.dp * 0.75) : 1);
+          const waveAmp = baseAmp * (1 - flattenT * 0.92);
+          const noiseAmp = flattenT * (2.5 + env.dp * 5.5) * (env.erratic ? 1.8 : 1);
+          const droopY = flattenT * (env.dp * 16);
+
+          scopeDecayCtx.save();
+          scopeDecayCtx.globalAlpha = sim.brownoutActive ? Math.max(0.18, env.factor) : 1;
+          scopeDecayCtx.strokeStyle = sim.brownoutActive ? '#ffbe3b' : '#4dff5e';
+          scopeDecayCtx.lineWidth = (flattenT > 0.6 ? 1.5 : 2.2) * scaleR;
+          scopeDecayCtx.beginPath();
+          for (let x = -clipR; x <= clipR; x += 2) {
+            const norm = x / clipR;
+            const y = droopY + Math.sin(norm * Math.PI * 4 + now * 0.008) * waveAmp * Math.cos(norm * Math.PI * 0.5) + (Math.random() - 0.5) * noiseAmp;
+            const px = dCx + x * scaleR;
+            const py = dCy + y * scaleR;
+            if (x === -clipR) scopeDecayCtx.moveTo(px, py);
+            else scopeDecayCtx.lineTo(px, py);
+          }
+          scopeDecayCtx.stroke();
+          scopeDecayCtx.restore();
+
+          rackCtx.drawImage(scopeDecayCanvas, sc.cx - clipR, sc.cy - clipR, clipR * 2, clipR * 2);
         }
         rackCtx.restore();
 
