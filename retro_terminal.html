@@ -486,6 +486,8 @@
       const C64_NO_GAME_PNG = './c64/c64_no_game.png';
       const C64_INK_COLOR = '#7689e4';
       const ENABLE_AIRSPACE_BOGEY_BLIP = true;
+      const RADAR_TRAIL_MAX_POINTS = 7;
+      const RADAR_TRAIL_SAMPLE_MS = 180;
       const BLIP_STYLES = ['DOUBLE_PULSE'];
 
       const COLLAPSE_VARIANTS = {
@@ -1474,6 +1476,8 @@
         liveFlights: [],
         flightSource: 'NONE', // 'LIVE' | 'CACHED' | 'EMPTY' | 'OFFLINE' | 'SIM'
         flightCacheUpdatedAt: 0,
+        radarSweepRad: 0,
+        radarPaintedIcaos: new Set(),
         activeStory: null,
         anomalyEvent: null,
         matrixRain: null,
@@ -1969,7 +1973,23 @@
           [idx[i], idx[j]] = [idx[j], idx[i]];
         }
         const bogeySet = new Set(idx.slice(0, bogeyCount));
-        return flights.map((f, i) => ({ ...f, bogey: bogeySet.has(i) }));
+        return flights.map((f, i) => ({ ...f, bogey: bogeySet.has(i), trail: [] }));
+      }
+
+      function recordFlightTrailPoint(flight, nowMs) {
+        if (!flight) return;
+        if (!Array.isArray(flight.trail)) flight.trail = [];
+        const last = flight.trail[flight.trail.length - 1];
+        if (!last || nowMs - last.t >= RADAR_TRAIL_SAMPLE_MS) {
+          flight.trail.push({
+            angleRad: flight.angleRad || 0,
+            distRatio: flight.distRatio || 0.45,
+            t: nowMs
+          });
+          if (flight.trail.length > RADAR_TRAIL_MAX_POINTS) {
+            flight.trail.shift();
+          }
+        }
       }
 
       function generateFallbackFlights() {
@@ -1980,7 +2000,7 @@
           { callsign: 'PAT44',   icao: 'AE1104', alt: '08400', spd: '225', hdg: '334', bogey: false },
           { callsign: 'SWA1905', icao: 'A38E21', alt: '19800', spd: '356', hdg: '184', bogey: false },
           { callsign: 'BOGEY-7', icao: 'F0091A', alt: '22100', spd: '488', hdg: '296', bogey: false }
-        ].map((s, idx) => ({ ...s, angleRad: ((idx * 60 + 22) * Math.PI) / 180, distRatio: 0.24 + ((idx * 17 + 8) % 58) / 100 }));
+        ].map((s, idx) => ({ ...s, angleRad: ((idx * 60 + 22) * Math.PI) / 180, distRatio: 0.24 + ((idx * 17 + 8) % 58) / 100, trail: [] }));
         return assignBogeyFlags(base);
       }
 
@@ -1996,7 +2016,8 @@
             hdg: st[10] ? String(Math.round(st[10])).padStart(3, '0') : '090',
             bogey: false,
             angleRad: ((i * 53 + 35) * Math.PI) / 180,
-            distRatio: 0.22 + ((i * 19 + 12) % 62) / 100
+            distRatio: 0.22 + ((i * 19 + 12) % 62) / 100,
+            trail: []
           }));
         return assignBogeyFlags(airborne);
       }
@@ -2041,7 +2062,7 @@
         if (!force && !sim.flightCacheUpdatedAt) {
           const fresh = loadFreshFlightCache();
           if (fresh && fresh.source !== 'SIM') {
-            sim.liveFlights = fresh.flights;
+            sim.liveFlights = fresh.flights.map((f) => ({ ...f, trail: [] }));
             sim.flightSource = fresh.source || 'CACHED';
             sim.flightCacheUpdatedAt = fresh.ts;
             return;
@@ -2055,7 +2076,7 @@
         if (!workerUrl) {
           const cached = loadFreshFlightCache(15 * 60 * 1000);
           if (cached && cached.flights.length && cached.source !== 'SIM') {
-            sim.liveFlights = cached.flights;
+            sim.liveFlights = cached.flights.map((f) => ({ ...f, trail: [] }));
             sim.flightSource = 'CACHED';
             sim.flightCacheUpdatedAt = cached.ts;
           } else if (locationConfig.simulateAirspace) {
@@ -2114,7 +2135,7 @@
         const now = Date.now();
         const cached = loadFreshFlightCache(15 * 60 * 1000);
         if (cached && cached.flights.length && cached.source !== 'SIM') {
-          sim.liveFlights = cached.flights;
+          sim.liveFlights = cached.flights.map((f) => ({ ...f, trail: [] }));
           sim.flightSource = 'CACHED';
           sim.flightCacheUpdatedAt = cached.ts;
         } else if (locationConfig.simulateAirspace) {
@@ -2333,13 +2354,17 @@
           pushLog(`SCENARIO: ${WX_SCENARIOS[pickVariation('wx', WX_SCENARIOS.length)]}`, '#5ce8ff', 'WX');
         } else if (newMode === 'AIRSPACE_RADAR') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
+          sim.radarPaintedIcaos.clear();
           const modeTag = getAirspaceModeLabel();
           sim.activeStory = { title: `AIRSPACE [${modeTag}] // ${AIR_SCENARIOS[pickVariation('air', AIR_SCENARIOS.length)]}`, clockCode: pickSceneClockCode('AIRSPACE_RADAR', null) };
           pushLog(`FEED MODE: ${modeTag}`, modeTag === 'LIVE' ? '#4dff5e' : (modeTag === 'SIM' ? '#ffbe3b' : '#5ce8ff'), 'AIR');
           if (!sim.liveFlights.length) {
             pushLog(sim.flightSource === 'OFFLINE' ? 'WORKER UNAVAILABLE // NO LIVE FEED' : 'NO TRAFFIC DETECTED IN SECTOR', '#ffbe3b', 'AIR');
           } else {
-            sim.liveFlights.forEach((f) => pushLog(`${f.bogey ? '[BOGEY]' : '[TRACK]'} ${f.callsign} ALT ${f.alt}FT HDG ${formatAzimuthDeg(f.hdg)}°`, f.bogey ? '#ff5544' : '#4dff5e', 'AIR'));
+            sim.liveFlights.forEach((f) => {
+              f.trail = [];
+              pushLog(`${f.bogey ? '[BOGEY]' : '[TRACK]'} ${f.callsign} ALT ${f.alt}FT HDG ${formatAzimuthDeg(f.hdg)}°`, f.bogey ? '#ff5544' : '#4dff5e', 'AIR');
+            });
           }
         } else if (newMode === 'ANOMALY') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
@@ -2542,7 +2567,40 @@
           else if (sim.mode === 'RANGE_HOLD') pushLog(RANGE_HOLD_LINES[Math.floor(Math.random() * RANGE_HOLD_LINES.length)], '#ffbe3b', 'RNG');
         }
 
+        const prevSweep = sim.radarSweepRad || 0;
         sim.radarSweepRad = ((now * 0.065) % 360) * Math.PI / 180;
+        if (sim.radarSweepRad < prevSweep) sim.radarPaintedIcaos.clear();
+
+        if (sim.liveFlights.length) {
+          const twoPi = Math.PI * 2;
+          const normAngle = (a) => ((a % twoPi) + twoPi) % twoPi;
+          const sweepA = normAngle(prevSweep);
+          const sweepB = normAngle(sim.radarSweepRad);
+          const crossesSweep = (angle) => {
+            const a = normAngle(angle);
+            return sweepA <= sweepB ? (a >= sweepA && a <= sweepB) : (a >= sweepA || a <= sweepB);
+          };
+
+          sim.liveFlights.forEach((f) => {
+            const hdgRad = ((Number(f.hdg) || 0) - 90) * Math.PI / 180;
+            const dist = Math.max(0.16, Math.min(0.88, (f.distRatio || 0.45) + Math.cos(hdgRad) * dtSec * 0.012));
+            const offsetAngle = (f.angleRad || 0) + Math.sin(hdgRad) * dtSec * 0.035;
+            f.distRatio = dist;
+            f.angleRad = normAngle(offsetAngle);
+            recordFlightTrailPoint(f, now);
+
+            if (sim.mode === 'AIRSPACE_RADAR' && crossesSweep(f.angleRad) && !sim.radarPaintedIcaos.has(f.icao)) {
+              sim.radarPaintedIcaos.add(f.icao);
+              pushLog(
+                `SWEEP PAINT ${f.bogey ? '[BOGEY]' : '[TRACK]'} ${f.callsign} ALT ${f.alt}FT SPD ${f.spd}KT HDG ${formatAzimuthDeg(f.hdg)}°`,
+                f.bogey ? '#ff5544' : '#5ce8ff',
+                'RADR'
+              );
+              if (f.bogey) playBlipTone(1040, 0.09, 0.055);
+            }
+          });
+        }
+
         if (liveRadar.frames.length > 1 && now - liveRadar.lastStepAt >= Math.max(500, Math.round(15000 / liveRadar.frames.length))) {
           liveRadar.lastStepAt = now; liveRadar.frameIdx = (liveRadar.frameIdx + 1) % liveRadar.frames.length;
         }
@@ -2913,6 +2971,20 @@
           rackCtx.strokeStyle = '#88eeff'; rackCtx.lineWidth = 2; rackCtx.beginPath(); rackCtx.moveTo(sc.cx, sc.cy); rackCtx.lineTo(sc.cx + Math.cos(sweep) * clipR, sc.cy + Math.sin(sweep) * clipR); rackCtx.stroke();
           if (sim.liveFlights.length) {
             sim.liveFlights.forEach((f, idx) => {
+              const trail = Array.isArray(f.trail) ? f.trail : [];
+              for (let tIdx = 0; tIdx < trail.length; tIdx++) {
+                const pt = trail[tIdx];
+                const ageFactor = (tIdx + 1) / (trail.length + 1);
+                const tDist = clipR * (0.22 + (pt.distRatio || 0.4) * 0.68);
+                const tx = sc.cx + Math.cos(pt.angleRad || 0) * tDist;
+                const ty = sc.cy + Math.sin(pt.angleRad || 0) * tDist;
+                const alpha = (ageFactor * (f.bogey ? 0.42 : 0.32)).toFixed(3);
+                rackCtx.fillStyle = f.bogey ? `rgba(255, 68, 51, ${alpha})` : `rgba(77, 255, 94, ${alpha})`;
+                rackCtx.beginPath();
+                rackCtx.arc(tx, ty, Math.max(1.6, (f.bogey ? 3.8 : 3.0) * ageFactor), 0, Math.PI * 2);
+                rackCtx.fill();
+              }
+
               const dist = clipR * (0.22 + (f.distRatio || 0.4) * 0.68);
               const bx = sc.cx + Math.cos(f.angleRad || 0) * dist;
               const by = sc.cy + Math.sin(f.angleRad || 0) * dist;
