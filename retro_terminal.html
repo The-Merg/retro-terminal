@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.54';
+      const APP_VERSION = 'v1.55';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -3348,17 +3348,12 @@
         '-':[0,0,0,0,0,0,1],'!':[0,0,1,0,0,1,0],' ':[0,0,0,0,0,0,0]
       };
 
-      function getClockDisplaySpec(bootP) {
+      function getClockDisplaySpec(bootP, now = performance.now()) {
+        const bootInitP = getInitialBootProgress(now);
         if (bootInitP !== null && sim.bootState) {
-          const ang = bootInitP * Math.PI * 6;
-          rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.35)';
-          [0.35, 0.7, 0.96].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
-          rackCtx.strokeStyle = '#5ce8ff';
-          rackCtx.lineWidth = 2.2;
-          rackCtx.beginPath();
-          rackCtx.moveTo(sc.cx, sc.cy);
-          rackCtx.lineTo(sc.cx + Math.cos(ang) * clipR * Math.min(1, 0.25 + bootInitP * 0.85), sc.cy + Math.sin(ang) * clipR * Math.min(1, 0.25 + bootInitP * 0.85));
-          rackCtx.stroke();
+          const code = sim.bootState.clockCode || 'POST';
+          const rgb = bootInitP > 0.88 ? '77, 255, 94' : '255, 190, 59';
+          return { text: code, colon: false, rgb };
         } else if (bootP !== null) {
           if (bootP < 0.85) return { text: bootP < 0.35 ? 'BOOT' : bootP < 0.72 ? 'POST' : 'SYNC', colon: false, rgb: '255, 190, 59' };
           const d = new Date();
@@ -3631,7 +3626,7 @@
         }
         rackCtx.restore();
 
-        const clk = cal.clock, spec = getClockDisplaySpec(bootP), litRgb = `rgb(${spec.rgb})`, unlitRgb = 'rgba(130, 22, 22, 0.30)';
+        const clk = cal.clock, spec = getClockDisplaySpec(bootP, now), litRgb = `rgb(${spec.rgb})`, unlitRgb = 'rgba(130, 22, 22, 0.30)';
         rackCtx.save(); rackCtx.globalAlpha = bootP !== null ? Math.max(0.35, bootP) : (sim.brownoutActive ? Math.max(0.2, env.factor) : 1);
         rackCtx.translate(clk.x + clk.w * 0.5, clk.y + clk.h * 0.5); rackCtx.transform(1, 0, clk.slant || -0.18, 1, 0, 0);
         rackCtx.fillStyle = '#140404'; rackCtx.fillRect(-clk.w * 0.5, -clk.h * 0.5, clk.w, clk.h);
