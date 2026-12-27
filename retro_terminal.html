@@ -2355,6 +2355,9 @@
         } else if (newMode === 'AIRSPACE_RADAR') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
           sim.radarPaintedIcaos.clear();
+          if (sim.liveFlights.length) {
+            sim.liveFlights = assignBogeyFlags(sim.liveFlights);
+          }
           const modeTag = getAirspaceModeLabel();
           sim.activeStory = { title: `AIRSPACE [${modeTag}] // ${AIR_SCENARIOS[pickVariation('air', AIR_SCENARIOS.length)]}`, clockCode: pickSceneClockCode('AIRSPACE_RADAR', null) };
           pushLog(`FEED MODE: ${modeTag}`, modeTag === 'LIVE' ? '#4dff5e' : (modeTag === 'SIM' ? '#ffbe3b' : '#5ce8ff'), 'AIR');
@@ -2568,11 +2571,11 @@
         }
 
         const prevSweep = sim.radarSweepRad || 0;
-        sim.radarSweepRad = ((now * 0.065) % 360) * Math.PI / 180;
+        const twoPi = Math.PI * 2;
+        sim.radarSweepRad = ((now * 0.00041) % 1) * twoPi;
         if (sim.radarSweepRad < prevSweep) sim.radarPaintedIcaos.clear();
 
         if (sim.liveFlights.length) {
-          const twoPi = Math.PI * 2;
           const normAngle = (a) => ((a % twoPi) + twoPi) % twoPi;
           const sweepA = normAngle(prevSweep);
           const sweepB = normAngle(sim.radarSweepRad);
@@ -2966,9 +2969,33 @@
           if (cal.radarTimestampEnabled !== false && activeEntry) drawRadarFrameTimestamp(rackCtx, { ...sc, clipR }, activeEntry);
         } else if (sim.mode === 'AIRSPACE_RADAR') {
           const sweep = sim.radarSweepRad || 0;
+          const trailArc = 0.55;
           rackCtx.strokeStyle = 'rgba(92,232,255,0.28)';
           [0.33, 0.66, 0.95].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
-          rackCtx.strokeStyle = '#88eeff'; rackCtx.lineWidth = 2; rackCtx.beginPath(); rackCtx.moveTo(sc.cx, sc.cy); rackCtx.lineTo(sc.cx + Math.cos(sweep) * clipR, sc.cy + Math.sin(sweep) * clipR); rackCtx.stroke();
+
+          // Smooth conical phosphor afterglow wedge
+          const wedgeGrad = rackCtx.createRadialGradient(sc.cx, sc.cy, 4, sc.cx, sc.cy, clipR);
+          wedgeGrad.addColorStop(0, 'rgba(77, 255, 94, 0.24)');
+          wedgeGrad.addColorStop(1, 'rgba(77, 255, 94, 0.02)');
+          rackCtx.save();
+          rackCtx.fillStyle = wedgeGrad;
+          rackCtx.beginPath();
+          rackCtx.moveTo(sc.cx, sc.cy);
+          rackCtx.arc(sc.cx, sc.cy, clipR, sweep - trailArc, sweep, false);
+          rackCtx.closePath();
+          rackCtx.fill();
+
+          // Leading sweep beam with soft bloom
+          rackCtx.strokeStyle = 'rgba(136, 238, 255, 0.92)';
+          rackCtx.lineWidth = 2.2;
+          rackCtx.shadowColor = '#5ce8ff';
+          rackCtx.shadowBlur = 8;
+          rackCtx.beginPath();
+          rackCtx.moveTo(sc.cx, sc.cy);
+          rackCtx.lineTo(sc.cx + Math.cos(sweep) * clipR, sc.cy + Math.sin(sweep) * clipR);
+          rackCtx.stroke();
+          rackCtx.restore();
+
           if (sim.liveFlights.length) {
             sim.liveFlights.forEach((f, idx) => {
               const trail = Array.isArray(f.trail) ? f.trail : [];
@@ -2989,12 +3016,21 @@
               const bx = sc.cx + Math.cos(f.angleRad || 0) * dist;
               const by = sc.cy + Math.sin(f.angleRad || 0) * dist;
               if (f.bogey && ENABLE_AIRSPACE_BOGEY_BLIP) {
-                const pulse = ((now * 0.0012 + idx * 0.37) % 1);
-                const pulseR = 6 + pulse * 16;
-                const pulseAlpha = Math.max(0, (1 - pulse) * 0.9);
+                const pulse = ((now * 0.0014 + idx * 0.37) % 1);
+                const pulseR = 7 + pulse * 22;
+                const pulseAlpha = Math.max(0, (1 - pulse) * 0.98);
                 rackCtx.save();
-                rackCtx.strokeStyle = `rgba(255, 68, 51, ${pulseAlpha.toFixed(3)})`;
-                rackCtx.lineWidth = 1.8;
+                const halo = rackCtx.createRadialGradient(bx, by, 2, bx, by, 15);
+                halo.addColorStop(0, 'rgba(255, 68, 51, 0.38)');
+                halo.addColorStop(1, 'rgba(255, 68, 51, 0)');
+                rackCtx.fillStyle = halo;
+                rackCtx.beginPath();
+                rackCtx.arc(bx, by, 15, 0, Math.PI * 2);
+                rackCtx.fill();
+                rackCtx.strokeStyle = `rgba(255, 85, 68, ${pulseAlpha.toFixed(3)})`;
+                rackCtx.lineWidth = 2.6;
+                rackCtx.shadowColor = '#ff4433';
+                rackCtx.shadowBlur = 8;
                 rackCtx.beginPath();
                 rackCtx.arc(bx, by, pulseR, 0, Math.PI * 2);
                 rackCtx.stroke();
@@ -3002,7 +3038,7 @@
               }
               rackCtx.fillStyle = f.bogey ? '#ff4433' : '#4dff5e';
               rackCtx.beginPath();
-              rackCtx.arc(bx, by, f.bogey ? 5.5 : 4, 0, Math.PI * 2);
+              rackCtx.arc(bx, by, f.bogey ? 6 : 4, 0, Math.PI * 2);
               rackCtx.fill();
               rackCtx.font = 'bold 10px "Courier New", monospace';
               rackCtx.fillText(f.callsign, bx + 7, by + 3);
