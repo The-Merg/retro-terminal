@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.55';
+      const APP_VERSION = 'v1.57';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2470,7 +2470,33 @@
         { page: 'P888', title: 'CEFAX-84 // SUBTITLE TEST', rows: ['>>> SIGNAL CHECK OK <<<', 'CARRIER LOCK: 100%', 'SCANLINE PHASE: NOMINAL', 'RETURN TO AEGIS-84'] }
       ];
       const SONAR_CONTACTS = ['CONTACT S-01 // BRG 042° // CLASS: BIO // CONF 0.78', 'CONTACT S-02 // BRG 198° // CLASS: MERCHANT // 11KT', 'CONTACT S-03 // BRG 314° // CLASS: UNKNOWN // TRANSIENT'];
-      const RANGE_HOLD_LINES = ['T-00:04:12 // TERMINAL COUNTDOWN ACTIVE', 'POLL: RANGE SAFETY [GO] // WEATHER [GO]', 'HOLD-FIRE // UPPER-LEVEL SHEAR CHECK', 'RECYCLING CLOCK // STANDING BY FOR CLEARANCE'];
+      const RANGE_HOLD_LINES = [
+        'T-{{T_MINUS}} // TERMINAL COUNTDOWN ACTIVE',
+        'POLL: RANGE SAFETY [GO] // WEATHER [GO]',
+        'POLL: TELEMETRY [GO] // TRACKING [GO]',
+        'POLL: PROPULSION PRESSURES [NOMINAL]',
+        'POLL: FLIGHT TERMINATION SYSTEM [ARMED]',
+        'HOLD-FIRE // UPPER-LEVEL SHEAR CHECK',
+        'HOLD-FIRE // RANGE CLEARANCE CORRIDOR BUSY',
+        'RECYCLING CLOCK // STANDING BY FOR CLEARANCE',
+        'WX BALLOON RELEASE // WINDS ALOFT @ 24,000 FT',
+        'LPS AUTO-SEQUENCE // REDLINE WATCH ACTIVE',
+        'T-{{T_MINUS}} // S-II TANKING TOP-OFF COMPLETE',
+        'DOWNRANGE SHIP #2 // RADAR LOCK VERIFIED'
+      ];
+      let lastRangeHoldLine = '';
+      function formatTMinus(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        return `00:${mm}:${ss}`;
+      }
+      function pickNextRangeHoldLine(tMinusSec) {
+        const pool = RANGE_HOLD_LINES.filter((l) => l !== lastRangeHoldLine);
+        const raw = (pool.length ? pool : RANGE_HOLD_LINES)[Math.floor(Math.random() * (pool.length || RANGE_HOLD_LINES.length))];
+        lastRangeHoldLine = raw;
+        return raw.replace('{{T_MINUS}}', formatTMinus(tMinusSec));
+      }
 
       function pickAnomalyWrapLine(tag) { const pool = ANOMALY_WRAP_LINES[tag] || ANOMALY_WRAP_LINES.SOLAR; return pool[pickVariation(`wrap_${tag}`, pool.length)]; }
       function rollSeismicMagnitude() {
@@ -2543,6 +2569,7 @@
           title: 'CRT TERMINAL V2.0 // SYSTEM CHECK',
           clockCode: 'POST',
           durationMs: 7600,
+          holdAfterMs: 5000,
           lines: [
             '> BOOTING TERMINAL SYSTEM...',
             '> CHECKING MEMORY BLOCKS... [OK]',
@@ -2737,9 +2764,12 @@
           sim.activeStory = { title: 'SUB SONAR // HYDROPHONE ARRAY', clockCode: pickSceneClockCode('SUB_SONAR', null) };
           SONAR_CONTACTS.forEach((ln) => pushLog(ln, ln.includes('UNKNOWN') ? '#ffbe3b' : '#5ce8ff', 'SONR'));
         } else if (newMode === 'RANGE_HOLD') {
-          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 30000; sim.logLines = [];
-          sim.activeStory = { title: 'RANGE HOLD // COUNTDOWN TELEMETRY', clockCode: pickSceneClockCode('RANGE_HOLD', null), tMinusSec: 252 };
-          RANGE_HOLD_LINES.forEach((ln) => pushLog(ln, ln.includes('HOLD') ? '#ffbe3b' : '#4dff5e', 'RNG'));
+          if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 38000; sim.logLines = [];
+          const startSec = 252 + Math.floor(Math.random() * 180);
+          sim.activeStory = { title: 'RANGE HOLD // COUNTDOWN TELEMETRY', clockCode: pickSceneClockCode('RANGE_HOLD', null), tMinusSec: startSec, lastTickAt: performance.now(), holdPhase: false };
+          pushLog(`T-${formatTMinus(startSec)} // TERMINAL COUNTDOWN ACTIVE`, '#4dff5e', 'RNG');
+          pushLog('POLL: RANGE SAFETY [GO] // WEATHER [GO]', '#4dff5e', 'RNG');
+          pushLog('HOLD-FIRE // UPPER-LEVEL SHEAR CHECK', '#ffbe3b', 'RNG');
         } else if (newMode === 'INITIAL_BOOT') {
           if (wasOff) triggerCrtPowerOn(950);
           const prof = pickBootProfile();
@@ -2752,10 +2782,12 @@
             ledStyle: prof.ledStyle,
             scopeStyle: prof.scopeStyle,
             startedAt: performance.now(),
-            durationMs: prof.durationMs
+            durationMs: prof.durationMs,
+            holdAfterMs: prof.holdAfterMs || 5000,
+            completedAt: null
           };
           sim.activeStory = { title: prof.title, clockCode: prof.clockCode };
-          sim.modeDurationMs = prof.durationMs + 400;
+          sim.modeDurationMs = prof.durationMs + (prof.holdAfterMs || 5000) + 600;
           sim.logLines = [];
           sim.ledStates.BUFFER = true;
         } else {
@@ -2921,7 +2953,20 @@
           else if (sim.mode === 'HAM_DX') pushLog(HAM_BEACONS[Math.floor(Math.random() * HAM_BEACONS.length)], '#5ce8ff', 'DX');
           else if (sim.mode === 'PACKET_NODE') pushLog(PACKET_FRAMES[Math.floor(Math.random() * PACKET_FRAMES.length)], '#4dff5e', 'AX25');
           else if (sim.mode === 'SUB_SONAR') pushLog(SONAR_CONTACTS[Math.floor(Math.random() * SONAR_CONTACTS.length)], '#5ce8ff', 'SONR');
-          else if (sim.mode === 'RANGE_HOLD') pushLog(RANGE_HOLD_LINES[Math.floor(Math.random() * RANGE_HOLD_LINES.length)], '#ffbe3b', 'RNG');
+          else if (sim.mode === 'RANGE_HOLD' && sim.activeStory) {
+            const st = sim.activeStory;
+            const elapsed = now - (st.lastTickAt || now);
+            st.lastTickAt = now;
+            if (!st.holdPhase && st.tMinusSec > 18) {
+              st.tMinusSec = Math.max(12, st.tMinusSec - Math.max(1, Math.round(elapsed / 1000)));
+              if (Math.random() < 0.25) st.holdPhase = true;
+            } else if (Math.random() < 0.45) {
+              st.holdPhase = false;
+            }
+            const ln = pickNextRangeHoldLine(st.tMinusSec);
+            const col = ln.includes('HOLD') || ln.includes('RECYCLING') ? '#ffbe3b' : (ln.includes('REDLINE') ? '#ff5544' : '#4dff5e');
+            pushLog(ln, col, 'RNG');
+          }
         }
 
         const prevSweep = sim.radarSweepRad || 0;
@@ -2985,9 +3030,12 @@
         sim.vuLevelR += (targetR - sim.vuLevelR) * Math.min(1, dtSec * 6);
 
         if (sim.mode === 'INITIAL_BOOT' && sim.bootState && now - sim.bootState.startedAt >= sim.bootState.durationMs) {
-          sim.bootState = null;
-          setMode('AEGIS_84', { silent: true });
-          return;
+          if (!sim.bootState.completedAt) sim.bootState.completedAt = now;
+          if (now - sim.bootState.completedAt >= (sim.bootState.holdAfterMs || 5000)) {
+            sim.bootState = null;
+            setMode('AEGIS_84', { silent: true });
+            return;
+          }
         }
         if (sim.collapsePhase === 'NONE' && !sim.coldBootQueue && now - sim.modeStartedAt >= sim.modeDurationMs && !sim.typingState && !sim.c64State) {
           if (sim.mode === 'AEGIS_84') {
