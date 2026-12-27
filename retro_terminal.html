@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.65';
+      const APP_VERSION = 'v1.66';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -516,7 +516,7 @@
       const COLD_BOOT_DURATION_MS = 8200;
       const COLD_BOOT_STEP_MS = 1250;
       const COLD_BOOT_LINES = [
-        { text: 'POWER RESTORED // 120.1V RMS', color: '#4dff5e', tag: 'BOOT' },
+        { text: `POWER RESTORED (${APP_VERSION}) // 120.1V RMS`, color: '#4dff5e', tag: 'BOOT' },
         { text: 'BUS-01 & UPS INVERTER STABILIZED @ 60.00 HZ', color: '#4dff5e', tag: 'PWR' },
         { text: 'CORE MEMORY 0..3 PARITY VERIFIED [OK]', color: '#5ce8ff', tag: 'MEM' },
         { text: 'CHRONO / GPS LOCK RE-ACQUIRED', color: '#4dff5e', tag: 'CLK' },
@@ -2760,7 +2760,7 @@
       const BOOT_PROFILES = [
         {
           id: 'CRT_V2_CHECK',
-          title: 'CRT TERMINAL V2.0 // SYSTEM CHECK',
+          title: 'CRT TERMINAL {{APP_VERSION}} // SYSTEM CHECK',
           clockCode: 'POST',
           durationMs: 7600,
           holdAfterMs: 5000,
@@ -2796,7 +2796,7 @@
         },
         {
           id: 'DEFLECT_CAL',
-          title: 'AEGIS-84 // DEFLECTION & BUS ALIGN',
+          title: 'AEGIS-84 {{APP_VERSION}} // DEFLECTION & BUS ALIGN',
           clockCode: 'SYNC',
           durationMs: 7200,
           lines: [
