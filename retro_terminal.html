@@ -407,6 +407,7 @@
           <select id="cfg-scene-override" class="game-type-select">
             <option value="">KEEP CURRENT / AUTO ROTATION</option>
             <optgroup label="Terminal Scenes">
+              <option value="INITIAL_BOOT">INITIAL BOOT (RANDOM SEQ)</option>
               <option value="AEGIS_84">AEGIS-84 (IDLE TELEMETRY)</option>
               <option value="NWS_BUCKHALL">WX RADAR (LIVE / FALLBACK)</option>
               <option value="AIRSPACE_RADAR">AIRSPACE RADAR</option>
@@ -470,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.53';
+      const APP_VERSION = 'v1.54';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -1473,6 +1474,7 @@
         collapseTimer: 0,
         collapseDurations: { horiz: 1450, dotShrink: 1200, dotBlip: 1350 },
         coldBootQueue: null,
+        bootState: null,
         powerOnAnim: { active: false, start: 0, duration: 950 },
         lastModeByFamily: {},
         liveWx: { tempF: 44, gustKt: 14, pressureHpa: 1016, weatherCode: 1, condition: 'CLEAR/FAIR', stormCells: [] },
@@ -1536,6 +1538,7 @@
         'RF-JAM': ['JAM-', 'NOTH', 'AGC!', 'HASH'],
         CHRONO: ['CLK-', 'STR1', 'HLDV', 'SYNC'],
         'TAPE-ECC': ['ECC-', 'PARI', 'REMP', 'CRC-'],
+        INITIAL_BOOT: ['POST', 'BIOS', 'LOAD', 'SYNC'],
         NWS_BUCKHALL: ['DBZ-', 'WX-S', 'KLWX', 'GUST'],
         AIRSPACE_RADAR: ['TCAS', 'BOGY', 'RADR', 'IFF-'],
         MATRIX_RAIN: ['MTRX', 'RAIN', 'GLY-', 'CODE'],
@@ -2534,6 +2537,71 @@
 
       const NEW_SCENES = ['TAPE_VAULT', 'HAM_DX', 'PACKET_NODE', 'VECTOR_SCOPE', 'TELETEXT_MAG', 'DEMOSCENE_PLASMA', 'SUB_SONAR', 'RANGE_HOLD'];
 
+      const BOOT_PROFILES = [
+        {
+          id: 'CRT_V2_CHECK',
+          title: 'CRT TERMINAL V2.0 // SYSTEM CHECK',
+          clockCode: 'POST',
+          durationMs: 7600,
+          lines: [
+            '> BOOTING TERMINAL SYSTEM...',
+            '> CHECKING MEMORY BLOCKS... [OK]',
+            '> VERIFYING DATA SECTORS... [OK]',
+            '> INITIALIZING COMMAND NODE...',
+            '> CONNECTING SECURE CHANNEL...',
+            '> LOADING VISUAL INTERFACE...',
+            '> SYSTEM STATUS : STABLE',
+            '> ACCESS LEVEL : VERIFIED'
+          ],
+          meterLabel: 'SYSTEM LOAD',
+          ledStyle: 'CHASE',
+          scopeStyle: 'SWEEP_RAMP'
+        },
+        {
+          id: 'BIOS_RAM_POST',
+          title: 'SYSTEM BOOT v1.0.0 // BIOS REV 2.1',
+          clockCode: 'BIOS',
+          durationMs: 8000,
+          lines: [
+            '> INITIALIZING SYSTEM... [ OK ]',
+            '> LOADING KERNEL...      [ OK ]',
+            '> CHECKING MEMORY... 640K [ OK ]',
+            '> LOADING GRAPHICS...    [ OK ]',
+            '> STARTING SERVICES...   [ OK ]'
+          ],
+          meterLabel: 'KERNEL INIT',
+          ledStyle: 'BANK_FILL',
+          scopeStyle: 'PULSE_LOCK'
+        },
+        {
+          id: 'DEFLECT_CAL',
+          title: 'AEGIS-84 // DEFLECTION & BUS ALIGN',
+          clockCode: 'SYNC',
+          durationMs: 7200,
+          lines: [
+            '> FLYBACK HV CALIBRATION... [OK]',
+            '> HORIZONTAL AFC LOCK... [60.00 HZ]',
+            '> GPS / STRATUM-1 TIMEBASE... [LOCK]',
+            '> VU-A/B BALLISTICS DAMPED... [OK]',
+            '> HANDOFF TO TELEMETRY RING...'
+          ],
+          meterLabel: 'BUS SYNC',
+          ledStyle: 'STROBE_LOCK',
+          scopeStyle: 'RING_SWEEP'
+        }
+      ];
+
+      function pickBootProfile() {
+        const idx = pickVariation('initial_boot_profile', BOOT_PROFILES.length);
+        return BOOT_PROFILES[idx];
+      }
+
+      function getInitialBootProgress(now) {
+        if (sim.mode !== 'INITIAL_BOOT' || !sim.bootState) return null;
+        const dur = Math.max(1000, sim.bootState.durationMs || 7600);
+        return Math.max(0, Math.min(1, (now - sim.bootState.startedAt) / dur));
+      }
+
       function setMode(newMode, opts = {}) {
         if (newMode !== 'C64_BASIC') stopC64Video();
         const wasOff = sim.powerOff;
@@ -2672,6 +2740,24 @@
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 30000; sim.logLines = [];
           sim.activeStory = { title: 'RANGE HOLD // COUNTDOWN TELEMETRY', clockCode: pickSceneClockCode('RANGE_HOLD', null), tMinusSec: 252 };
           RANGE_HOLD_LINES.forEach((ln) => pushLog(ln, ln.includes('HOLD') ? '#ffbe3b' : '#4dff5e', 'RNG'));
+        } else if (newMode === 'INITIAL_BOOT') {
+          if (wasOff) triggerCrtPowerOn(950);
+          const prof = pickBootProfile();
+          sim.bootState = {
+            profileId: prof.id,
+            title: prof.title,
+            clockCode: prof.clockCode,
+            lines: prof.lines,
+            meterLabel: prof.meterLabel,
+            ledStyle: prof.ledStyle,
+            scopeStyle: prof.scopeStyle,
+            startedAt: performance.now(),
+            durationMs: prof.durationMs
+          };
+          sim.activeStory = { title: prof.title, clockCode: prof.clockCode };
+          sim.modeDurationMs = prof.durationMs + 400;
+          sim.logLines = [];
+          sim.ledStates.BUFFER = true;
         } else {
           if (wasOff) triggerCrtPowerOn(950); sim.activeStory = null; sim.modeDurationMs = randomBetweenMs(3 * 60 * 1000, 9 * 60 * 1000); sim.logLines = [];
           pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
@@ -2679,7 +2765,7 @@
         if (!opts.silent && newMode !== 'ANOMALY' && newMode !== 'MATRIX_RAIN') playBlipTone(620, 0.05, 0.03);
       }
 
-      setMode('AEGIS_84', { silent: true });
+      setMode('INITIAL_BOOT', { silent: true });
       syncTelemetryStatusLog('INIT', { force: true });
 
       function getColdBootProgress(now) {
@@ -2898,6 +2984,11 @@
         sim.vuLevelL += (targetL - sim.vuLevelL) * Math.min(1, dtSec * 6);
         sim.vuLevelR += (targetR - sim.vuLevelR) * Math.min(1, dtSec * 6);
 
+        if (sim.mode === 'INITIAL_BOOT' && sim.bootState && now - sim.bootState.startedAt >= sim.bootState.durationMs) {
+          sim.bootState = null;
+          setMode('AEGIS_84', { silent: true });
+          return;
+        }
         if (sim.collapsePhase === 'NONE' && !sim.coldBootQueue && now - sim.modeStartedAt >= sim.modeDurationMs && !sim.typingState && !sim.c64State) {
           if (sim.mode === 'AEGIS_84') {
             const pool = ['NWS_BUCKHALL', 'AIRSPACE_RADAR', 'MATRIX_RAIN', 'ANOMALY', 'WOPR_DIALOUT', 'C64_BASIC', 'RETRO_OS', 'GRID_PWR', ...NEW_SCENES];
@@ -3118,6 +3209,39 @@
             wrapLinesToWidth(crtCtx, txt, safeW).forEach((seg) => { crtCtx.fillText(seg, ts.x, y); y += 36; });
           }
           crtCtx.restore();
+        } else if (sim.mode === 'INITIAL_BOOT' && sim.bootState) {
+          const bs = sim.bootState;
+          const p = getInitialBootProgress(now) ?? 0;
+          const pct = Math.min(100, Math.round(p * 100));
+          const spinner = ['|', '/', '-', '\\'][Math.floor(now / 140) % 4];
+          const revealed = Math.min(bs.lines.length, Math.floor(p * (bs.lines.length + 1.15)) + 1);
+          crtCtx.font = getTerminalFontString(20, false);
+          let y = ts.y + 64;
+          for (let i = 0; i < revealed; i++) {
+            const isLast = i === revealed - 1 && pct < 100;
+            const ln = bs.lines[i] + (isLast ? ` ${spinner}` : '');
+            crtCtx.fillStyle = ln.includes('STABLE') || ln.includes('VERIFIED') || ln.includes('[OK]') || ln.includes('[LOCK]') ? '#4dff5e' : '#9effab';
+            wrapLinesToWidth(crtCtx, ln, safeW).forEach((seg) => { crtCtx.fillText(seg, ts.x, y); y += 34; });
+          }
+          const barX = ts.x, barY = ts.y + ts.h - 92, barW = safeW, barH = 34;
+          crtCtx.fillStyle = 'rgba(77, 255, 94, 0.14)';
+          crtCtx.fillRect(barX, barY, barW, barH);
+          crtCtx.strokeStyle = '#4dff5e';
+          crtCtx.lineWidth = 2;
+          crtCtx.strokeRect(barX, barY, barW, barH);
+          const fillW = Math.max(4, Math.round((barW - 8) * p));
+          crtCtx.fillStyle = '#4dff5e';
+          crtCtx.fillRect(barX + 4, barY + 4, fillW, barH - 8);
+          crtCtx.font = getTerminalFontString(18, true);
+          crtCtx.fillStyle = '#5ce8ff';
+          crtCtx.textAlign = 'left';
+          crtCtx.fillText(`${bs.meterLabel}: ${pct}%`, barX, barY - 12);
+          if (pct >= 100) {
+            crtCtx.fillStyle = '#4dff5e';
+            crtCtx.textAlign = 'right';
+            crtCtx.fillText('SYSTEM READY', barX + barW, barY - 12);
+            crtCtx.textAlign = 'left';
+          }
         } else {
           crtCtx.font = getTerminalFontString(19, false);
           const lineH = 27, topPad = 58, bottomGuard = 10;
@@ -3225,7 +3349,17 @@
       };
 
       function getClockDisplaySpec(bootP) {
-        if (bootP !== null) {
+        if (bootInitP !== null && sim.bootState) {
+          const ang = bootInitP * Math.PI * 6;
+          rackCtx.strokeStyle = 'rgba(77, 255, 94, 0.35)';
+          [0.35, 0.7, 0.96].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
+          rackCtx.strokeStyle = '#5ce8ff';
+          rackCtx.lineWidth = 2.2;
+          rackCtx.beginPath();
+          rackCtx.moveTo(sc.cx, sc.cy);
+          rackCtx.lineTo(sc.cx + Math.cos(ang) * clipR * Math.min(1, 0.25 + bootInitP * 0.85), sc.cy + Math.sin(ang) * clipR * Math.min(1, 0.25 + bootInitP * 0.85));
+          rackCtx.stroke();
+        } else if (bootP !== null) {
           if (bootP < 0.85) return { text: bootP < 0.35 ? 'BOOT' : bootP < 0.72 ? 'POST' : 'SYNC', colon: false, rgb: '255, 190, 59' };
           const d = new Date();
           return { text: `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`, colon: true, rgb: '77, 255, 94' };
@@ -3258,7 +3392,23 @@
         }
 
         const chaseIdx = bootP !== null ? Math.floor(bootP * cal.leds.length * 1.45) : -1;
+        const bootInitP = getInitialBootProgress(now);
         cal.leds.forEach((led, idx) => {
+          if (bootInitP !== null && sim.bootState) {
+            const style = sim.bootState.ledStyle;
+            const total = cal.leds.length;
+            let lit = false;
+            if (style === 'CHASE') {
+              const pos = Math.floor(bootInitP * total * 2.2) % total;
+              lit = idx === pos || idx === (pos + total - 1) % total || bootInitP > 0.92;
+            } else if (style === 'BANK_FILL') {
+              lit = idx < Math.ceil(bootInitP * total);
+            } else {
+              lit = (idx % 2 === Math.floor(now / 190) % 2) || bootInitP > 0.85;
+            }
+            if (lit) drawRealisticLed(rackCtx, led.x, led.y, led.r, bootInitP > 0.88 ? led.color : '255, 190, 59', 0.95);
+            return;
+          }
           if (led.id === 'INTRUSION') {
             if (bootP === null && !sim.brownoutActive && sim.ledStates.INTRUSION && (Math.floor(now / 160) % 2 === 0)) drawRealisticLed(rackCtx, led.x, led.y, led.r, led.color, 1.0);
             return;
