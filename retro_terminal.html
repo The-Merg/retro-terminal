@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.61';
+      const APP_VERSION = 'v1.62';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -1475,7 +1475,7 @@
         collapseDurations: { horiz: 1450, dotShrink: 1200, dotBlip: 1350 },
         coldBootQueue: null,
         bootState: null,
-        powerOnAnim: { active: false, start: 0, duration: 950 },
+        powerOnAnim: { active: false, start: 0, duration: 1050, variant: 'CENTER_DOT_SNAP' },
         lastModeByFamily: {},
         liveWx: { tempF: 44, gustKt: 14, pressureHpa: 1016, weatherCode: 1, condition: 'CLEAR/FAIR', stormCells: [] },
         liveFlights: [],
@@ -1697,9 +1697,11 @@
         sim.wxLogLines.push({ ts: nowStamp(), tag, text, color });
         if (sim.wxLogLines.length > 44) sim.wxLogLines.shift();
       }
-      function triggerCrtPowerOn(durationMs = 950) {
+      const POWER_ON_VARIANTS = ['CENTER_DOT_SNAP', 'SCANLINE_SWEEP', 'CURTAIN_UNFOLD', 'DEGAUSS_RIPPLE', 'PHOSPHOR_FLASH'];
+      function triggerCrtPowerOn(durationMs = 1050) {
         sim.powerOff = false;
-        sim.powerOnAnim = { active: true, start: performance.now(), duration: durationMs };
+        const variant = POWER_ON_VARIANTS[pickVariation('crt_power_on_variant', POWER_ON_VARIANTS.length)];
+        sim.powerOnAnim = { active: true, start: performance.now(), duration: durationMs, variant };
         playBlipTone(860, 0.08, 0.045);
       }
 
@@ -2944,7 +2946,21 @@
           PACKET_FRAMES.forEach((ln) => pushLog(ln, ln.includes('RETRY') ? '#ffbe3b' : '#4dff5e', 'AX25'));
         } else if (newMode === 'VECTOR_SCOPE') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 28000;
-          sim.activeStory = { title: 'VECTOR SCOPE // LISS-84 HARMONIC', clockCode: pickSceneClockCode('VECTOR_SCOPE', null), phase: Math.random() * Math.PI * 2 };
+          const ratios = [[3, 4], [2, 3], [5, 4], [3, 2], [4, 5]];
+          const pickR = ratios[pickVariation('vec_ratio', ratios.length)];
+          const modes = ['XY LISSAJOUS', 'HARMONIC LOCK', 'PHASE QUADRATURE', 'DUAL-TRACE XY'];
+          const pickM = modes[pickVariation('vec_mode', modes.length)];
+          sim.activeStory = {
+            title: 'VECTOR SCOPE // LISS-84 HARMONIC',
+            clockCode: pickSceneClockCode('VECTOR_SCOPE', null),
+            phase: Math.random() * Math.PI * 2,
+            ratioX: pickR[0],
+            ratioY: pickR[1],
+            modeLabel: pickM,
+            ampX: (0.85 + Math.random() * 0.35).toFixed(2),
+            ampY: (0.85 + Math.random() * 0.35).toFixed(2),
+            jitter: (0.02 + Math.random() * 0.06).toFixed(2)
+          };
         } else if (newMode === 'TELETEXT_MAG') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 34000;
           sim.activeStory = { title: 'TELETEXT // CEFAX-84 BROADCAST', clockCode: pickSceneClockCode('TELETEXT_MAG', null), pageIdx: 0, nextPageAt: performance.now() + 5500 };
@@ -2954,7 +2970,17 @@
         } else if (newMode === 'SUB_SONAR') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 38000; sim.logLines = [];
           sim.activeStory = { title: 'SUB SONAR // HYDROPHONE ARRAY', clockCode: pickSceneClockCode('SUB_SONAR', null) };
-          SONAR_CONTACTS.forEach((ln) => pushLog(ln, ln.includes('UNKNOWN') ? '#ffbe3b' : '#5ce8ff', 'SONR'));
+          const hasWorker = !!(openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl);
+          pushLog(`SONAR ARRAY LINK: ${hasWorker ? 'ACTIVE (PROXY)' : 'STANDBY (LOCAL)'}`, '#ffbe3b', 'SONR');
+          const feedLbl = getAirspaceModeLabel();
+          pushLog(`SONAR CONTACT FEED: ${feedLbl} (${sim.liveFlights.length} TRACKS)`, '#ffbe3b', 'SONR');
+          const subLabels = ['SSN-774', 'SSBN-73', 'SSK-21', 'MERCH-9', 'BIO-POD', 'TRAWL-4', 'ESCORT2', 'UNK-SUB'];
+          sim.liveFlights.forEach((f, idx) => {
+            if (f.bogey) {
+              pushLog(`[BOGEY] ${subLabels[idx % subLabels.length]} // BEARING ${formatAzimuthDeg(f.hdg)}° // ALERT`, '#ff4433', 'SONR');
+            }
+          });
+          SONAR_CONTACTS.slice(0, 6).forEach((ln) => pushLog(ln, ln.includes('UNKNOWN') ? '#ff4433' : '#5ce8ff', 'SONR'));
         } else if (newMode === 'RANGE_HOLD') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 38000; sim.logLines = [];
           const startSec = 252 + Math.floor(Math.random() * 180);
@@ -2997,6 +3023,7 @@
       }
 
       setMode('INITIAL_BOOT', { silent: true });
+      triggerCrtPowerOn(1100);
       syncTelemetryStatusLog('INIT', { force: true });
 
       function getColdBootProgress(now) {
@@ -3038,10 +3065,9 @@
           else if (sim.collapsePhase === 'DOT_BLIP' && el > cd.dotBlip) {
             sim.collapsePhase = 'BLACKOUT'; sim.collapseTimer = now; sim.powerOff = true; sim.brownoutActive = false; sim.amberRain = null; sim.coldBootQueue = null;
           } else if (sim.collapsePhase === 'BLACKOUT' && el > 2400) {
-            sim.collapsePhase = 'COLD_BOOT'; sim.collapseTimer = now; sim.powerOff = false; sim.brownoutActive = false; sim.amberRain = null;
-            triggerCrtPowerOn(950); sim.logLines = [];
-            sim.coldBootQueue = COLD_BOOT_LINES.slice(1).map((item, i) => ({ ...item, at: now + COLD_BOOT_STEP_MS * (i + 1) }));
-            pushLog(COLD_BOOT_LINES[0].text, COLD_BOOT_LINES[0].color, COLD_BOOT_LINES[0].tag);
+            sim.collapsePhase = 'NONE'; sim.powerOff = false; sim.brownoutActive = false; sim.amberRain = null; sim.coldBootQueue = null;
+            setMode('INITIAL_BOOT', { silent: true });
+            triggerCrtPowerOn(1100);
           } else if (sim.collapsePhase === 'COLD_BOOT') {
             if (Array.isArray(sim.coldBootQueue) && sim.coldBootQueue.length) {
               while (sim.coldBootQueue.length && now >= sim.coldBootQueue[0].at) {
@@ -3421,16 +3447,18 @@
         if (sim.mode === 'MATRIX_RAIN' && sim.matrixRain && (sim.matrixRain.phase === 'RAIN' || sim.matrixRain.phase === 'TRACE_LOCK')) {
           renderMatrixRainLayer(crtCtx, sim.matrixRain, ts, ts.w, now);
         } else if (sim.mode === 'VECTOR_SCOPE' && sim.activeStory) {
-          const ph = sim.activeStory.phase || 0;
+          const st = sim.activeStory;
+          const ph = st.phase || 0;
           const deg = Math.round(((ph * 180) / Math.PI) % 360);
+          const rx = st.ratioX || 3, ry = st.ratioY || 4;
           crtCtx.font = getTerminalFontString(20, false);
           const rows = [
-            `MODE      : XY LISSAJOUS // 3:4 HARMONIC LOCK`,
+            `MODE      : ${st.modeLabel || 'XY LISSAJOUS'} // ${rx}:${ry} RATIO`,
             `PHASE     : ${String((deg + 360) % 360).padStart(3, '0')} DEG`,
-            `X-AXIS    : 3.00 KHZ SINE // 1.00 VPP`,
-            `Y-AXIS    : 4.00 KHZ SINE // 1.00 VPP`,
+            `X-AXIS    : ${rx}.00 KHZ SINE // ${st.ampX || '1.00'} VPP`,
+            `Y-AXIS    : ${ry}.00 KHZ SINE // ${st.ampY || '1.00'} VPP`,
             `LOCK      : SCOPE VECTOR ACTIVE`,
-            `JITTER    : < 0.04% RMS`
+            `JITTER    : < ${st.jitter || '0.04'}% RMS`
           ];
           rows.forEach((ln, idx) => {
             crtCtx.fillStyle = idx === 4 ? '#4dff5e' : '#5ce8ff';
@@ -3567,6 +3595,63 @@
           }
         }
 
+        if (sim.powerOnAnim && sim.powerOnAnim.active) {
+          const p = Math.max(0, Math.min(1, (now - sim.powerOnAnim.start) / Math.max(100, sim.powerOnAnim.duration)));
+          const quad = cal.crtQuad;
+          const minX = Math.min(quad.tl.x, quad.bl.x), maxX = Math.max(quad.tr.x, quad.br.x);
+          const minY = Math.min(quad.tl.y, quad.tr.y), maxY = Math.max(quad.bl.y, quad.br.y);
+          const w = maxX - minX, h = maxY - minY, cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5;
+          const v = sim.powerOnAnim.variant || 'CENTER_DOT_SNAP';
+          crtCtx.save();
+          if (v === 'CENTER_DOT_SNAP') {
+            if (p < 0.28) {
+              const t = p / 0.28;
+              crtCtx.fillStyle = '#030605'; crtCtx.fillRect(minX, minY, w, h);
+              const gr = crtCtx.createRadialGradient(cx, cy, 1, cx, cy, 14 + t * 24);
+              gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.5, '#9effab'); gr.addColorStop(1, 'rgba(77,255,94,0)');
+              crtCtx.fillStyle = gr; crtCtx.beginPath(); crtCtx.arc(cx, cy, 14 + t * 24, 0, Math.PI * 2); crtCtx.fill();
+            } else if (p < 0.60) {
+              const t = (p - 0.28) / 0.32;
+              crtCtx.fillStyle = '#030605'; crtCtx.fillRect(minX, minY, w, h);
+              const bw = w * t;
+              crtCtx.fillStyle = '#c8ffd0'; crtCtx.fillRect(cx - bw * 0.5, cy - 3, bw, 6);
+            } else {
+              const t = (p - 0.60) / 0.40;
+              const bh = h * (1 - t) * 0.5;
+              crtCtx.fillStyle = '#030605';
+              crtCtx.fillRect(minX, minY, w, bh);
+              crtCtx.fillRect(minX, maxY - bh, w, bh);
+            }
+          } else if (v === 'SCANLINE_SWEEP') {
+            const sy = minY + h * p;
+            crtCtx.fillStyle = 'rgba(3, 6, 5, 0.96)';
+            crtCtx.fillRect(minX, sy, w, maxY - sy);
+            crtCtx.fillStyle = 'rgba(158, 255, 171, 0.85)';
+            crtCtx.fillRect(minX, sy - 4, w, 8);
+          } else if (v === 'CURTAIN_UNFOLD') {
+            const bh = h * (1 - p) * 0.5;
+            crtCtx.fillStyle = '#030605';
+            crtCtx.fillRect(minX, minY, w, bh);
+            crtCtx.fillRect(minX, maxY - bh, w, bh);
+            if (p < 0.35) {
+              const jx = (Math.random() - 0.5) * 14 * (1 - p / 0.35);
+              crtCtx.strokeStyle = 'rgba(92,232,255,0.45)'; crtCtx.lineWidth = 2;
+              crtCtx.strokeRect(minX + 6 + jx, minY + bh, w - 12, Math.max(4, h - bh * 2));
+            }
+          } else if (v === 'DEGAUSS_RIPPLE') {
+            const a = (1 - p) * 0.48;
+            crtCtx.strokeStyle = `rgba(92, 232, 255, ${a.toFixed(3)})`;
+            crtCtx.lineWidth = 10 * (1 - p);
+            crtCtx.beginPath(); crtCtx.arc(cx, cy, Math.max(20, w * 0.65 * p), 0, Math.PI * 2); crtCtx.stroke();
+            crtCtx.fillStyle = `rgba(77, 255, 94, ${(a * 0.45).toFixed(3)})`;
+            crtCtx.fillRect(minX, minY, w, h);
+          } else {
+            const flash = Math.pow(1 - p, 1.8) * 0.88;
+            crtCtx.fillStyle = `rgba(185, 255, 210, ${flash.toFixed(3)})`;
+            crtCtx.fillRect(minX, minY, w, h);
+          }
+          crtCtx.restore();
+        }
         drawProminentCrtScanlines(crtCtx, 130, 150, 990, 770);
         crtCtx.restore(); applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds);
       }
@@ -3805,8 +3890,8 @@
           rackCtx.lineTo(sc.cx + 18, sc.cy + 40);
           rackCtx.lineTo(sc.cx + 48, sc.cy + 28);
           rackCtx.stroke();
-          [-48, 48].forEach((ox, idx) => {
-            const rx = sc.cx + ox, ry = sc.cy, dir = idx === 0 ? 1 : -1;
+          [-48, 48].forEach((ox) => {
+            const rx = sc.cx + ox, ry = sc.cy, dir = 1;
             rackCtx.strokeStyle = '#5ce8ff'; rackCtx.lineWidth = 2;
             rackCtx.beginPath(); rackCtx.arc(rx, ry, 28, 0, Math.PI * 2); rackCtx.stroke();
             for (let s = 0; s < 3; s++) {
@@ -3884,8 +3969,9 @@
           for (let x = -spanR; x <= spanR; x += 4) { const norm = spanR > 0 ? x / spanR : 0, y = Math.sin(norm * Math.PI * 4 + now * 0.008) * amp * Math.cos(norm * Math.PI * 0.5); if (x === -spanR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y); }
           rackCtx.stroke();
         } else if (sim.mode === 'SUB_SONAR') {
+          const ringR = (now * 0.045) % clipR;
           rackCtx.strokeStyle = 'rgba(92,232,255,0.38)'; [0.33, 0.66, 0.95].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
-          rackCtx.strokeStyle = '#5ce8ff'; rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, ((now * 0.045) % clipR), 0, Math.PI * 2); rackCtx.stroke();
+          rackCtx.strokeStyle = '#5ce8ff'; rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, ringR, 0, Math.PI * 2); rackCtx.stroke();
           const subLabels = ['SSN-774', 'SSBN-73', 'SSK-21', 'MERCH-9', 'BIO-POD', 'TRAWL-4', 'ESCORT2', 'UNK-SUB'];
           const contacts = sim.liveFlights.length ? sim.liveFlights : [];
           contacts.forEach((f, idx) => {
@@ -3893,6 +3979,14 @@
             const bx = sc.cx + Math.cos(f.angleRad || 0) * dist;
             const by = sc.cy + Math.sin(f.angleRad || 0) * dist;
             const isBogey = !!f.bogey;
+            if (isBogey && Math.abs(ringR - dist) < 14) {
+              const pulse = 1 - Math.abs(ringR - dist) / 14;
+              rackCtx.save();
+              rackCtx.strokeStyle = `rgba(255, 68, 51, ${(0.9 * pulse).toFixed(3)})`;
+              rackCtx.lineWidth = 2.2;
+              rackCtx.beginPath(); rackCtx.arc(bx, by, 6 + (1 - pulse) * 16, 0, Math.PI * 2); rackCtx.stroke();
+              rackCtx.restore();
+            }
             rackCtx.fillStyle = isBogey ? '#ff4433' : '#5ce8ff';
             rackCtx.beginPath(); rackCtx.arc(bx, by, 4, 0, Math.PI * 2); rackCtx.fill();
             rackCtx.font = 'bold 10px "Courier New", monospace';
