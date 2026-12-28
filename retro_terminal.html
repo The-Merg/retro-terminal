@@ -441,10 +441,7 @@
   <div id="settings-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div id="settings-panel">
       <div class="settings-header">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span class="settings-title" id="settings-title">SYSTEM OVERRIDE // SETTINGS</span>
-          <span class="settings-active-pill" id="settings-active-pill">ACTIVE: --</span>
-        </div>
+        <span class="settings-title" id="settings-title">SYSTEM OVERRIDE // SETTINGS</span>
         <button class="icon-close-btn" id="btn-close-settings" title="Close (ESC)">✕</button>
       </div>
       <div class="settings-body">
@@ -576,8 +573,9 @@
         <div class="settings-status" id="settings-status"></div>
       </div>
       <div class="settings-footer">
-        <div class="footer-group">
+        <div class="footer-group" style="align-items:center;">
           <button class="hud-btn" id="btn-toggle-cal-from-settings">CALIBRATION HANDLES</button>
+          <span class="settings-active-pill" id="settings-active-pill">ACTIVE: --</span>
           <span class="unsaved-badge" id="unsaved-changes-badge">UNSAVED</span>
           <span class="apply-badge" id="apply-saved-badge">SAVED</span>
         </div>
@@ -596,7 +594,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.92';
+      const APP_VERSION = 'v1.93';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -1846,10 +1844,15 @@
         if (current) lines.push(current);
         return lines;
       }
+      function getLogCapacityLines() {
+        const ts = cal && cal.textSafe ? cal.textSafe : { h: 645 };
+        return Math.max(1, Math.floor((ts.h - 58 - 10) / 27) + 1);
+      }
       function pushLog(text, color = '#4dff5e', tag = 'SYS') {
         sim.logLines.push({ ts: nowStamp(), tag, text, color });
         if (sim.logLines.length > 44) sim.logLines.shift();
-        if (sim.logLines.length > 18) sim.scrollOffsetPx = Math.min(27, (sim.scrollOffsetPx || 0) + 27);
+        const cap = sim._lastRenderedLogLines || getLogCapacityLines();
+        if (sim.logLines.length > cap) sim.scrollOffsetPx = Math.min(27, (sim.scrollOffsetPx || 0) + 27);
       }
       function pushWxLog(text, color = '#5ce8ff', tag = 'WX') {
         sim.wxLogLines.push({ ts: nowStamp(), tag, text, color });
@@ -2903,24 +2906,53 @@
       async function pollLiveChrono(force = false) {
         const now = Date.now();
         if (!force && liveChrono.status === 'LIVE' && now - liveChrono.fetchedAt < 5 * 60 * 1000) return;
-        try {
-          const t0 = performance.now();
-          const res = await fetch('https://worldtimeapi.org/api/timezone/Etc/UTC', { cache: 'no-store' });
-          const rtt = performance.now() - t0;
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
-          const serverMs = Date.parse(data.datetime || data.utc_datetime || '');
-          if (!Number.isFinite(serverMs)) throw new Error('BAD TIME');
-          liveChrono.offsetMs = Math.round((serverMs + rtt * 0.5) - Date.now());
-          liveChrono.utcIso = String(data.utc_datetime || data.datetime || '').slice(11, 19);
-          liveChrono.tz = 'UTC';
-          liveChrono.status = 'LIVE';
-          liveChrono.fetchedAt = now;
-          liveChrono.error = '';
-        } catch (err) {
-          liveChrono.status = liveChrono.fetchedAt ? 'CACHED' : 'ERR';
-          liveChrono.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
+        const endpoints = [
+          {
+            url: 'https://timeapi.io/api/time/current/zone?timeZone=UTC',
+            parse: async (res) => {
+              const d = await res.json();
+              const iso = d.dateTime ? `${d.dateTime}Z` : '';
+              return { ms: Date.parse(iso), utcIso: String(d.time || '').slice(0, 8) };
+            }
+          },
+          {
+            url: 'https://worldtimeapi.org/api/timezone/Etc/UTC',
+            parse: async (res) => {
+              const d = await res.json();
+              const raw = d.utc_datetime || d.datetime || '';
+              return { ms: Date.parse(raw), utcIso: String(raw).slice(11, 19) };
+            }
+          },
+          {
+            url: 'https://services.swpc.noaa.gov/json/planetary_k_index_1m.json',
+            parse: async (res) => {
+              const hdr = res.headers.get('date') || '';
+              const ms = Date.parse(hdr);
+              const dt = new Date(ms);
+              const utcIso = Number.isFinite(ms) ? dt.toISOString().slice(11, 19) : '';
+              return { ms, utcIso };
+            }
+          }
+        ];
+        for (const ep of endpoints) {
+          try {
+            const t0 = performance.now();
+            const res = await fetch(ep.url, { cache: 'no-store' });
+            const rtt = performance.now() - t0;
+            if (!res.ok) continue;
+            const { ms, utcIso } = await ep.parse(res);
+            if (!Number.isFinite(ms)) continue;
+            liveChrono.offsetMs = Math.round((ms + rtt * 0.5) - Date.now());
+            liveChrono.utcIso = utcIso || new Date(ms).toISOString().slice(11, 19);
+            liveChrono.tz = 'UTC';
+            liveChrono.status = 'LIVE';
+            liveChrono.fetchedAt = now;
+            liveChrono.error = '';
+            return;
+          } catch (_) {}
         }
+        liveChrono.status = liveChrono.fetchedAt ? 'CACHED' : 'ERR';
+        liveChrono.error = 'SYNC UNAVAIL';
       }
 
       async function pollLiveLaunch(force = false) {
@@ -4141,6 +4173,7 @@
           }
           const wrapped = renderCrtScreen[cacheSlot];
           const maxVis = Math.max(1, Math.floor((ts.h - topPad - bottomGuard) / lineH) + 1);
+          if (!isWxScene) sim._lastRenderedLogLines = maxVis;
           const visibleRows = wrapped.slice(-maxVis);
           const startY = ts.y + topPad;
           crtCtx.save();
