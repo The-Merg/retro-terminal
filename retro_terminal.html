@@ -367,6 +367,30 @@
       background: rgba(77, 255, 94, 0.16);
     }
     .apply-badge.show { display: inline-block; }
+    .unsaved-badge {
+      display: none;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      border: 1px solid rgba(255, 190, 59, 0.75);
+      color: #ffe299;
+      background: rgba(255, 190, 59, 0.16);
+    }
+    .unsaved-badge.show { display: inline-block; }
+    .diag-refresh-btn {
+      background: rgba(92, 232, 255, 0.12);
+      border: 1px solid rgba(92, 232, 255, 0.45);
+      color: #c8f6ff;
+      border-radius: 3px;
+      padding: 1px 5px;
+      font-family: "Courier New", Courier, monospace;
+      font-size: 9px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .diag-refresh-btn:hover { background: rgba(92, 232, 255, 0.28); color: #ffffff; }
     .scene-ctrl-row {
       display: flex;
       align-items: center;
@@ -542,11 +566,13 @@
         </div>
         <div class="settings-status" id="c64-local-summary">No local folder mounted (session-only).</div>
         <div id="game-rows"></div>
-        <div style="display:flex;align-items:center;gap:8px;"><div class="settings-status" id="settings-status"></div><span class="apply-badge" id="apply-saved-badge">SAVED</span></div>
+        <div class="settings-status" id="settings-status"></div>
       </div>
       <div class="settings-footer">
         <div class="footer-group">
           <button class="hud-btn" id="btn-toggle-cal-from-settings">CALIBRATION HANDLES</button>
+          <span class="unsaved-badge" id="unsaved-changes-badge">UNSAVED</span>
+          <span class="apply-badge" id="apply-saved-badge">SAVED</span>
         </div>
         <div class="footer-group">
           <label class="hud-btn" for="cfg-import-json-input" style="cursor:pointer;">IMPORT JSON</label>
@@ -563,7 +589,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.85';
+      const APP_VERSION = 'v1.86';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -3072,8 +3098,19 @@
       function createAnomalyEventState(tag, now, durationMs) {
         const clockCode = pickSceneClockCode(tag, tag);
         const base = { type: tag, startedAt: now, endsAt: now + durationMs, wrapUpAt: now + durationMs - 3800, wrapUpLogged: false, wrapUpLine: pickAnomalyWrapLine(tag), clockCode };
-        if (tag === 'SOLAR') return { ...base, color: '#ffbe3b', flareClass: 'X1.8', kpIndex: 6.4, fluxJitter: 0.35 };
-        if (tag === 'SEISMIC') { const s = rollSeismicMagnitude(); return { ...base, color: '#ff8844', ...s, depthKm: 18.4, zone: SEISMIC_ZONES[0], phase: 'P_WAVE', sWaveImpactAt: now + 1800, powerDipUntil: 0, powerDipTriggered: false, rumbleFired: false }; }
+        if (tag === 'SOLAR') {
+          const liveKp = Number.isFinite(liveSolar.kp) ? liveSolar.kp : 6.4;
+          const flareClass = liveKp >= 7 ? 'X4.2' : liveKp >= 5 ? 'M8.4' : 'X1.8';
+          return { ...base, color: '#ffbe3b', flareClass, kpIndex: liveKp, fluxJitter: 0.35 };
+        }
+        if (tag === 'SEISMIC') {
+          const s = rollSeismicMagnitude();
+          const mag = Number.isFinite(liveSeismic.maxMag) ? Number(liveSeismic.maxMag.toFixed(1)) : s.magnitude;
+          const zone = liveSeismic.topPlace || SEISMIC_ZONES[0];
+          const severity = mag >= 7.0 ? 'MAJOR' : mag >= 5.5 ? 'STRONG' : mag >= 4.0 ? 'MODERATE' : 'MINOR';
+          const intensity = Math.max(0.12, Math.min(1, (mag - 2.0) / 5.8));
+          return { ...base, color: '#ff8844', magnitude: mag, severity, intensity, depthKm: 18.4, zone, phase: 'P_WAVE', sWaveImpactAt: now + 1800, powerDipUntil: 0, powerDipTriggered: false, rumbleFired: false };
+        }
         if (tag === 'SEC-OPS') return { ...base, color: '#ff5544', syncHiccupUntil: now + 650, isolated: false, dropToneFired: false };
         if (tag === 'DEEP-SP' || tag === 'WOW-RF') return { ...base, color: '#5ce8ff', freqMhz: '1420.4056', driftHzS: '-12.4', snrDb: '18.2', nextPingAt: now + 2200 };
         if (tag === 'ORBIT' || tag === 'ORBIT-AOS') {
@@ -3288,6 +3325,11 @@
             }
           }
           liveRadar.lastWxHeartbeatAt = performance.now();
+          pollLiveNwsAlerts(false).then(() => {
+            if (sim.mode === 'NWS_BUCKHALL' && liveNwsAlerts.count > 0) {
+              pushWxLog(`NWS ALERT (${liveNwsAlerts.count}): ${liveNwsAlerts.topEvent}`, '#ffbe3b', 'NWS');
+            }
+          });
         } else if (newMode === 'AIRSPACE_RADAR') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
           sim.radarPaintedIcaos.clear();
@@ -4843,13 +4885,35 @@
         const qEl = document.getElementById('diag-seismic');
         const nEl = document.getElementById('diag-nws');
         const airMode = getAirspaceModeLabel();
-        if (rEl) rEl.innerHTML = `<div class="diag-head"><span>RAINVIEWER</span>${pillHtml('radar', liveRadar.status)}</div><div>STATUS: ${liveRadar.status}</div><div>FRAMES: ${liveRadar.frames.length} · ${liveRadar.sourceMode}</div><div>AGE: ${formatAgeMin(liveRadar.fetchedAt)}</div>`;
-        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${pillHtml('airspace', airMode)}</div><div>MODE: ${airMode}</div><div>TRACKS: ${sim.liveFlights.length}</div><div>CACHE: ${formatAgeMin(sim.flightCacheUpdatedAt)}</div>`;
-        if (oEl) oEl.innerHTML = `<div class="diag-head"><span>ORBIT / ISS</span>${pillHtml('orbit', liveOrbit.status)}</div><div>STATUS: ${liveOrbit.status}</div><div>TRACKS: ${liveOrbit.tracks.size}</div><div>AGE: ${formatAgeMin(liveOrbit.fetchedAt)}</div>`;
-        if (sEl) sEl.innerHTML = `<div class="diag-head"><span>NOAA SOLAR</span>${pillHtml('solar', liveSolar.status)}</div><div>STATUS: ${liveSolar.status}${liveSolar.error ? ` (${liveSolar.error})` : ''}</div><div>KP: ${Number.isFinite(liveSolar.kp) ? liveSolar.kp.toFixed(1) : '--'}</div><div>AGE: ${formatAgeMin(liveSolar.fetchedAt)}</div>`;
-        if (qEl) qEl.innerHTML = `<div class="diag-head"><span>USGS SEISMIC</span>${pillHtml('seismic', liveSeismic.status)}</div><div>STATUS: ${liveSeismic.status}${liveSeismic.error ? ` (${liveSeismic.error})` : ''}</div><div>M2.5+: ${liveSeismic.count}${liveSeismic.maxMag !== null ? ` (MAX M${liveSeismic.maxMag.toFixed(1)})` : ''}</div><div>AGE: ${formatAgeMin(liveSeismic.fetchedAt)}</div>`;
-        if (nEl) nEl.innerHTML = `<div class="diag-head"><span>NWS ALERTS</span>${pillHtml('nws', liveNwsAlerts.status)}</div><div>STATUS: ${liveNwsAlerts.status}${liveNwsAlerts.error ? ` (${liveNwsAlerts.error})` : ''}</div><div>ACTIVE: ${liveNwsAlerts.count}${liveNwsAlerts.topEvent ? ` · ${liveNwsAlerts.topEvent}` : ''}</div><div>AGE: ${formatAgeMin(liveNwsAlerts.fetchedAt)}</div>`;
+        const headRight = (key, fb, fn) => `<span style="display:flex;align-items:center;gap:4px;">${pillHtml(key, fb)}<button type="button" class="diag-refresh-btn" data-diag-feed="${fn}">↻</button></span>`;
+        if (rEl) rEl.innerHTML = `<div class="diag-head"><span>RAINVIEWER</span>${headRight('radar', liveRadar.status, 'radar')}</div><div>STATUS: ${liveRadar.status}</div><div>FRAMES: ${liveRadar.frames.length} · ${liveRadar.sourceMode}</div><div>AGE: ${formatAgeMin(liveRadar.fetchedAt)}</div>`;
+        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}</div><div>TRACKS: ${sim.liveFlights.length}</div><div>CACHE: ${formatAgeMin(sim.flightCacheUpdatedAt)}</div>`;
+        if (oEl) oEl.innerHTML = `<div class="diag-head"><span>ORBIT / ISS</span>${headRight('orbit', liveOrbit.status, 'orbit')}</div><div>STATUS: ${liveOrbit.status}</div><div>TRACKS: ${liveOrbit.tracks.size}</div><div>AGE: ${formatAgeMin(liveOrbit.fetchedAt)}</div>`;
+        if (sEl) sEl.innerHTML = `<div class="diag-head"><span>NOAA SOLAR</span>${headRight('solar', liveSolar.status, 'solar')}</div><div>STATUS: ${liveSolar.status}${liveSolar.error ? ` (${liveSolar.error})` : ''}</div><div>KP: ${Number.isFinite(liveSolar.kp) ? liveSolar.kp.toFixed(1) : '--'}</div><div>AGE: ${formatAgeMin(liveSolar.fetchedAt)}</div>`;
+        if (qEl) qEl.innerHTML = `<div class="diag-head"><span>USGS SEISMIC</span>${headRight('seismic', liveSeismic.status, 'seismic')}</div><div>STATUS: ${liveSeismic.status}${liveSeismic.error ? ` (${liveSeismic.error})` : ''}</div><div>M2.5+: ${liveSeismic.count}${liveSeismic.maxMag !== null ? ` (MAX M${liveSeismic.maxMag.toFixed(1)})` : ''}</div><div>AGE: ${formatAgeMin(liveSeismic.fetchedAt)}</div>`;
+        if (nEl) nEl.innerHTML = `<div class="diag-head"><span>NWS ALERTS</span>${headRight('nws', liveNwsAlerts.status, 'nws')}</div><div>STATUS: ${liveNwsAlerts.status}${liveNwsAlerts.error ? ` (${liveNwsAlerts.error})` : ''}</div><div>ACTIVE: ${liveNwsAlerts.count}${liveNwsAlerts.topEvent ? ` · ${liveNwsAlerts.topEvent}` : ''}</div><div>AGE: ${formatAgeMin(liveNwsAlerts.fetchedAt)}</div>`;
       }
+      async function refreshSingleDiagFeed(feed) {
+        const map = {
+          radar: [() => pollLiveRadarTiles(true), () => `DONE · ${liveRadar.status}`],
+          airspace: [() => pollOverheadAirspace(true), () => `DONE · ${getAirspaceModeLabel()}`],
+          orbit: [() => pollLiveOrbitTelemetry(true), () => `DONE · ${liveOrbit.status}`],
+          solar: [() => pollLiveSolar(true), () => `DONE · ${liveSolar.status}`],
+          seismic: [() => pollLiveSeismic(true), () => `DONE · ${liveSeismic.status}`],
+          nws: [() => pollLiveNwsAlerts(true), () => `DONE · ${liveNwsAlerts.status}`]
+        };
+        const entry = map[feed];
+        if (!entry) return;
+        diagRefreshState[feed] = 'REFRESHING';
+        renderLiveFeedDiagnostics();
+        await Promise.allSettled([entry[0]()]);
+        diagRefreshState[feed] = entry[1]();
+        renderLiveFeedDiagnostics();
+      }
+      document.getElementById('live-feed-diags')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.diag-refresh-btn');
+        if (btn && btn.dataset.diagFeed) refreshSingleDiagFeed(btn.dataset.diagFeed);
+      });
       document.getElementById('btn-refresh-diags')?.addEventListener('click', async () => {
         Object.keys(diagRefreshState).forEach((k) => { diagRefreshState[k] = 'REFRESHING'; });
         renderLiveFeedDiagnostics();
@@ -4886,6 +4950,18 @@
         e.target.value = '';
       });
 
+      function setUnsavedBadge(isDirty) {
+        const b = document.getElementById('unsaved-changes-badge');
+        if (b) b.classList.toggle('show', !!isDirty);
+      }
+      settingsBackdropEl.addEventListener('input', (e) => {
+        if (e.target.closest('#settings-panel')) setUnsavedBadge(true);
+      });
+      settingsBackdropEl.addEventListener('change', (e) => {
+        if (e.target.id === 'cfg-scene-override') return;
+        if (e.target.closest('#settings-panel')) setUnsavedBadge(true);
+      });
+
       function openSettingsModal() {
         const openSeq = ++settingsOpenSeq;
         draftGames = structuredClone(gameConfigs);
@@ -4900,6 +4976,7 @@
         renderGameRows();
         settingsBackdropEl.classList.add('open');
         const holdEl = document.getElementById('cfg-hold-scene'); if (holdEl) holdEl.checked = !!sim.holdScene;
+        setUnsavedBadge(false);
         renderLiveFeedDiagnostics();
         verifyZipPreview(zipCodeEl.value, openSeq);
         verifyDraftGames(openSeq);
@@ -4921,6 +4998,7 @@
         locationConfig.zip = zipCodeEl.value.trim();
         gameConfigs = draftGames.filter((g) => g.name.trim());
         saveTerminalState();
+        setUnsavedBadge(false);
         syncTelemetryStatusLog('CFG');
         if (prevCurved !== nextCurved) pushLog(`CRT CURVE -> ${nextCurved ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
         if (prevSfx !== nextSfx) pushLog(`SOUND F/X -> ${nextSfx ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
