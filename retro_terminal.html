@@ -152,6 +152,17 @@
     }
 
     .settings-title { font-size: 14px; font-weight: 700; letter-spacing: 0.08em; color: var(--phosphor-green); }
+    .settings-active-pill {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      border: 1px solid rgba(92, 232, 255, 0.55);
+      color: #c8f6ff;
+      background: rgba(92, 232, 255, 0.12);
+      white-space: nowrap;
+    }
 
     .icon-close-btn {
       background: transparent;
@@ -344,6 +355,7 @@
       display: inline-block;
       padding: 1px 6px;
       border-radius: 999px;
+      font-family: "Courier New", Courier, monospace;
       font-size: 9px;
       font-weight: 700;
       letter-spacing: 0.04em;
@@ -351,7 +363,9 @@
       color: #c8f6ff;
       background: rgba(92, 232, 255, 0.14);
       white-space: nowrap;
+      cursor: pointer;
     }
+    .diag-pill:hover { filter: brightness(1.25); }
     .diag-pill.refreshing { border-color: rgba(255, 190, 59, 0.75); color: #ffe299; background: rgba(255, 190, 59, 0.18); }
     .diag-pill.ok { border-color: rgba(77, 255, 94, 0.75); color: #9effab; background: rgba(77, 255, 94, 0.16); }
     .diag-pill.err { border-color: rgba(255, 85, 68, 0.75); color: #ff9f94; background: rgba(255, 68, 51, 0.18); }
@@ -379,18 +393,6 @@
       background: rgba(255, 190, 59, 0.16);
     }
     .unsaved-badge.show { display: inline-block; }
-    .diag-refresh-btn {
-      background: rgba(92, 232, 255, 0.12);
-      border: 1px solid rgba(92, 232, 255, 0.45);
-      color: #c8f6ff;
-      border-radius: 3px;
-      padding: 1px 5px;
-      font-family: "Courier New", Courier, monospace;
-      font-size: 9px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .diag-refresh-btn:hover { background: rgba(92, 232, 255, 0.28); color: #ffffff; }
     .scene-ctrl-row {
       display: flex;
       align-items: center;
@@ -439,10 +441,53 @@
   <div id="settings-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div id="settings-panel">
       <div class="settings-header">
-        <span class="settings-title" id="settings-title">SYSTEM OVERRIDE // SETTINGS</span>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="settings-title" id="settings-title">SYSTEM OVERRIDE // SETTINGS</span>
+          <span class="settings-active-pill" id="settings-active-pill">ACTIVE: --</span>
+        </div>
         <button class="icon-close-btn" id="btn-close-settings" title="Close (ESC)">✕</button>
       </div>
       <div class="settings-body">
+        <div class="section-bar">
+          <span class="section-label">LAUNCH SCENE OR ANOMALY (INSTANT)</span>
+        </div>
+        <div class="game-row single-col">
+          <select id="cfg-scene-override" class="game-type-select">
+            <option value="">KEEP CURRENT / AUTO ROTATION</option>
+            <optgroup label="Terminal Scenes">
+              <option value="INITIAL_BOOT">INITIAL BOOT (RANDOM SEQ)</option>
+              <option value="AEGIS_84">AEGIS-84 (IDLE TELEMETRY)</option>
+              <option value="NWS_BUCKHALL">WX RADAR (LIVE / FALLBACK)</option>
+              <option value="AIRSPACE_RADAR">AIRSPACE RADAR</option>
+              <option value="MATRIX_RAIN">MATRIX RAIN (WHITE-RABBIT IDS)</option>
+              <option value="GRID_PWR">LOW VOLT (GRID DRAIN)</option>
+              <option value="WOPR_DIALOUT">WOPR DIALOUT</option>
+              <option value="C64_BASIC">C64 GAME</option>
+              <option value="RETRO_OS">RETRO OS</option>
+              <option value="TAPE_VAULT">TAPE VAULT // REEL ARCHIVE</option>
+              <option value="HAM_DX">HAM DX // HF IONOSPHERE</option>
+              <option value="PACKET_NODE">PACKET NODE // AX.25 BBS</option>
+              <option value="VECTOR_SCOPE">VECTOR SCOPE // LISS-84</option>
+              <option value="TELETEXT_MAG">TELETEXT // CEFAX-84</option>
+              <option value="DEMOSCENE_PLASMA">DEMOSCENE // COPPER BARS</option>
+              <option value="SUB_SONAR">SUB SONAR // HYDROPHONE</option>
+              <option value="RANGE_HOLD">RANGE HOLD // COUNTDOWN</option>
+            </optgroup>
+            <optgroup label="Anomalies">
+              <option value="ANOMALY:SOLAR">ANOMALY // SOLAR</option>
+              <option value="ANOMALY:SEISMIC">ANOMALY // SEISMIC</option>
+              <option value="ANOMALY:SEC-OPS">ANOMALY // SEC-OPS</option>
+              <option value="ANOMALY:DEEP-SP">ANOMALY // DEEP-SP</option>
+              <option value="ANOMALY:ORBIT">ANOMALY // ORBIT</option>
+              <option value="ANOMALY:WOW-RF">ANOMALY // WOW-RF</option>
+              <option value="ANOMALY:ORBIT-AOS">ANOMALY // ORBIT-AOS</option>
+              <option value="ANOMALY:WX-SQUALL">ANOMALY // WX-SQUALL</option>
+              <option value="ANOMALY:RF-JAM">ANOMALY // RF-JAM</option>
+              <option value="ANOMALY:CHRONO">ANOMALY // CHRONO</option>
+              <option value="ANOMALY:TAPE-ECC">ANOMALY // TAPE-ECC</option>
+            </optgroup>
+          </select>
+        </div>
         <label class="toggle-row" for="cfg-crt-curved">
           <input type="checkbox" id="cfg-crt-curved" />
           <span>CURVED MONITOR (WEBGL BARREL WARP)</span>
@@ -500,6 +545,9 @@
           <div class="diag-card" id="diag-solar"><div class="diag-head">NOAA SOLAR</div><div>--</div></div>
           <div class="diag-card" id="diag-seismic"><div class="diag-head">USGS SEISMIC</div><div>--</div></div>
           <div class="diag-card" id="diag-nws"><div class="diag-head">NWS ALERTS</div><div>--</div></div>
+          <div class="diag-card" id="diag-swpc"><div class="diag-head">SWPC WIND/X</div><div>--</div></div>
+          <div class="diag-card" id="diag-chrono"><div class="diag-head">TIME / SYNC</div><div>--</div></div>
+          <div class="diag-card" id="diag-launch"><div class="diag-head">LAUNCH / LL2</div><div>--</div></div>
         </div>
 
         <div class="section-bar">
@@ -512,47 +560,6 @@
           </label>
           
 
-        </div>
-
-        <div class="section-bar">
-          <span class="section-label">LAUNCH SCENE OR ANOMALY (INSTANT)</span>
-        </div>
-        <div class="game-row single-col">
-          <select id="cfg-scene-override" class="game-type-select">
-            <option value="">KEEP CURRENT / AUTO ROTATION</option>
-            <optgroup label="Terminal Scenes">
-              <option value="INITIAL_BOOT">INITIAL BOOT (RANDOM SEQ)</option>
-              <option value="AEGIS_84">AEGIS-84 (IDLE TELEMETRY)</option>
-              <option value="NWS_BUCKHALL">WX RADAR (LIVE / FALLBACK)</option>
-              <option value="AIRSPACE_RADAR">AIRSPACE RADAR</option>
-              <option value="MATRIX_RAIN">MATRIX RAIN (WHITE-RABBIT IDS)</option>
-              <option value="GRID_PWR">LOW VOLT (GRID DRAIN)</option>
-              <option value="WOPR_DIALOUT">WOPR DIALOUT</option>
-              <option value="C64_BASIC">C64 GAME</option>
-              <option value="RETRO_OS">RETRO OS</option>
-              <option value="TAPE_VAULT">TAPE VAULT // REEL ARCHIVE</option>
-              <option value="HAM_DX">HAM DX // HF IONOSPHERE</option>
-              <option value="PACKET_NODE">PACKET NODE // AX.25 BBS</option>
-              <option value="VECTOR_SCOPE">VECTOR SCOPE // LISS-84</option>
-              <option value="TELETEXT_MAG">TELETEXT // CEFAX-84</option>
-              <option value="DEMOSCENE_PLASMA">DEMOSCENE // COPPER BARS</option>
-              <option value="SUB_SONAR">SUB SONAR // HYDROPHONE</option>
-              <option value="RANGE_HOLD">RANGE HOLD // COUNTDOWN</option>
-            </optgroup>
-            <optgroup label="Anomalies">
-              <option value="ANOMALY:SOLAR">ANOMALY // SOLAR</option>
-              <option value="ANOMALY:SEISMIC">ANOMALY // SEISMIC</option>
-              <option value="ANOMALY:SEC-OPS">ANOMALY // SEC-OPS</option>
-              <option value="ANOMALY:DEEP-SP">ANOMALY // DEEP-SP</option>
-              <option value="ANOMALY:ORBIT">ANOMALY // ORBIT</option>
-              <option value="ANOMALY:WOW-RF">ANOMALY // WOW-RF</option>
-              <option value="ANOMALY:ORBIT-AOS">ANOMALY // ORBIT-AOS</option>
-              <option value="ANOMALY:WX-SQUALL">ANOMALY // WX-SQUALL</option>
-              <option value="ANOMALY:RF-JAM">ANOMALY // RF-JAM</option>
-              <option value="ANOMALY:CHRONO">ANOMALY // CHRONO</option>
-              <option value="ANOMALY:TAPE-ECC">ANOMALY // TAPE-ECC</option>
-            </optgroup>
-          </select>
         </div>
 
         <div class="section-bar">
@@ -589,7 +596,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.88';
+      const APP_VERSION = 'v1.92';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2776,6 +2783,9 @@
       const liveSolar = { status: 'IDLE', kp: null, flux: null, fetchedAt: 0, error: '' };
       const liveSeismic = { status: 'IDLE', count: 0, maxMag: null, topPlace: '', fetchedAt: 0, error: '' };
       const liveNwsAlerts = { status: 'IDLE', count: 0, topEvent: '', fetchedAt: 0, error: '' };
+      const liveSwpcWind = { status: 'IDLE', speedKmS: null, bzNt: null, density: null, fetchedAt: 0, error: '' };
+      const liveChrono = { status: 'IDLE', offsetMs: null, utcIso: '', tz: 'UTC', fetchedAt: 0, error: '' };
+      const liveLaunch = { status: 'IDLE', name: '', pad: '', netIso: '', tMinusSec: null, fetchedAt: 0, error: '' };
 
       async function pollLiveSolar(force = false) {
         const now = Date.now();
@@ -2858,6 +2868,91 @@
         pollLiveNwsAlerts(false);
       }, 10 * 60 * 1000);
 
+
+
+      async function pollLiveSwpcWind(force = false) {
+        const now = Date.now();
+        if (!force && liveSwpcWind.status === 'LIVE' && now - liveSwpcWind.fetchedAt < 5 * 60 * 1000) return;
+        try {
+          const [wRes, mRes] = await Promise.all([
+            fetch('https://services.swpc.noaa.gov/json/rtsw/rtsw_wind_1m.json', { cache: 'no-store' }),
+            fetch('https://services.swpc.noaa.gov/json/rtsw/rtsw_mag_1m.json', { cache: 'no-store' })
+          ]);
+          if (wRes.ok) {
+            const wData = await wRes.json();
+            const lastW = Array.isArray(wData) && wData.length ? wData[wData.length - 1] : null;
+            if (lastW) {
+              liveSwpcWind.speedKmS = Number(lastW.proton_speed ?? lastW.speed ?? null);
+              liveSwpcWind.density = Number(lastW.proton_density ?? lastW.density ?? null);
+            }
+          }
+          if (mRes.ok) {
+            const mData = await mRes.json();
+            const lastM = Array.isArray(mData) && mData.length ? mData[mData.length - 1] : null;
+            if (lastM) liveSwpcWind.bzNt = Number(lastM.bz_gsm ?? lastM.bz ?? null);
+          }
+          liveSwpcWind.status = (Number.isFinite(liveSwpcWind.speedKmS) || Number.isFinite(liveSwpcWind.bzNt)) ? 'LIVE' : 'ERR';
+          liveSwpcWind.fetchedAt = now;
+          liveSwpcWind.error = '';
+        } catch (err) {
+          liveSwpcWind.status = liveSwpcWind.fetchedAt ? 'CACHED' : 'ERR';
+          liveSwpcWind.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
+        }
+      }
+
+      async function pollLiveChrono(force = false) {
+        const now = Date.now();
+        if (!force && liveChrono.status === 'LIVE' && now - liveChrono.fetchedAt < 5 * 60 * 1000) return;
+        try {
+          const t0 = performance.now();
+          const res = await fetch('https://worldtimeapi.org/api/timezone/Etc/UTC', { cache: 'no-store' });
+          const rtt = performance.now() - t0;
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const serverMs = Date.parse(data.datetime || data.utc_datetime || '');
+          if (!Number.isFinite(serverMs)) throw new Error('BAD TIME');
+          liveChrono.offsetMs = Math.round((serverMs + rtt * 0.5) - Date.now());
+          liveChrono.utcIso = String(data.utc_datetime || data.datetime || '').slice(11, 19);
+          liveChrono.tz = 'UTC';
+          liveChrono.status = 'LIVE';
+          liveChrono.fetchedAt = now;
+          liveChrono.error = '';
+        } catch (err) {
+          liveChrono.status = liveChrono.fetchedAt ? 'CACHED' : 'ERR';
+          liveChrono.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
+        }
+      }
+
+      async function pollLiveLaunch(force = false) {
+        const now = Date.now();
+        if (!force && liveLaunch.status === 'LIVE' && now - liveLaunch.fetchedAt < 15 * 60 * 1000) return;
+        try {
+          const res = await fetch('https://ll.thespacedevs.com/2.2.0/launch/upcoming/?limit=1', { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const item = data && Array.isArray(data.results) && data.results[0];
+          if (!item) throw new Error('EMPTY');
+          liveLaunch.name = String(item.name || 'MISSION').toUpperCase().slice(0, 26);
+          liveLaunch.pad = String((item.pad && item.pad.name) || 'PAD').toUpperCase().slice(0, 20);
+          liveLaunch.netIso = String(item.net || '');
+          const netMs = Date.parse(liveLaunch.netIso);
+          liveLaunch.tMinusSec = Number.isFinite(netMs) ? Math.max(0, Math.round((netMs - Date.now()) / 1000)) : null;
+          liveLaunch.status = 'LIVE';
+          liveLaunch.fetchedAt = now;
+          liveLaunch.error = '';
+        } catch (err) {
+          liveLaunch.status = liveLaunch.fetchedAt ? 'CACHED' : 'ERR';
+          liveLaunch.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
+        }
+      }
+
+      setTimeout(() => { if (!document.hidden) { pollLiveSwpcWind(false); pollLiveChrono(false); pollLiveLaunch(false); } }, 2400);
+      setInterval(() => {
+        if (document.hidden) return;
+        pollLiveSwpcWind(false);
+        pollLiveChrono(false);
+        pollLiveLaunch(false);
+      }, 10 * 60 * 1000);
 
       const TAPE_REELS = [
         'TAPE-01 // DEC-VT84 KERNEL DUMP [OK]',
@@ -3170,6 +3265,21 @@
       function applyAnomalyLogHeader(ev, silent) {
         const sc = ANOMALY_SCENARIOS.find((s) => s.tag === ev.type) || ANOMALY_SCENARIOS[0];
         sc.lines.forEach((ln) => pushLog(ln, sc.color, sc.tag));
+        if (ev.type === 'SOLAR') {
+          const kpStr = Number.isFinite(liveSolar.kp) ? `KP ${liveSolar.kp.toFixed(1)} [${liveSolar.status}]` : 'KP SIM';
+          const windStr = Number.isFinite(liveSwpcWind.speedKmS) ? `WIND ${Math.round(liveSwpcWind.speedKmS)} KM/S` : 'WIND SIM';
+          const bzStr = Number.isFinite(liveSwpcWind.bzNt) ? `BZ ${liveSwpcWind.bzNt.toFixed(1)} nT` : '';
+          pushLog(`NOAA LIVE: ${kpStr} // ${windStr}${bzStr ? ' // ' + bzStr : ''}`, '#ffe299', 'SOLAR');
+        } else if (ev.type === 'SEISMIC') {
+          const srcTag = liveSeismic.status === 'LIVE' ? 'USGS LIVE' : 'SIM';
+          pushLog(`${srcTag}: M2.5+ COUNT ${liveSeismic.count} // MAX M${ev.magnitude.toFixed(1)} // ${ev.zone}`, '#ffb485', 'SEISMIC');
+        } else if ((ev.type === 'ORBIT' || ev.type === 'ORBIT-AOS') && ev.orbitObj) {
+          const tel = computeOrbitalTelemetry(ev.orbitObj, Date.now());
+          pushLog(`ORBIT [${tel.source}]: ${tel.name} ALT ${Math.round(tel.altKm)}KM AZ ${formatAzimuthDeg(tel.azDeg)}° EL ${tel.elDeg.toFixed(1)}°`, '#7dffb3', ev.type);
+        } else if (ev.type === 'CHRONO') {
+          const offStr = Number.isFinite(liveChrono.offsetMs) ? `${liveChrono.offsetMs >= 0 ? '+' : ''}${liveChrono.offsetMs}ms` : 'N/A';
+          pushLog(`CHRONO [${liveChrono.status}]: UTC OFFSET ${offStr} // REF ${liveChrono.utcIso || 'LOCAL'}`, '#ffe299', 'CHRONO');
+        }
         if (!silent) playBlipTone(760, 0.08, 0.03);
       }
 
@@ -3327,7 +3437,11 @@
           liveRadar.lastWxHeartbeatAt = performance.now();
           pollLiveNwsAlerts(false).then(() => {
             if (sim.mode === 'NWS_BUCKHALL' && liveNwsAlerts.count > 0) {
-              pushWxLog(`NWS ALERT (${liveNwsAlerts.count}): ${liveNwsAlerts.topEvent}`, '#ffbe3b', 'NWS');
+              const alertMsg = `NWS ALERT (${liveNwsAlerts.count}): ${liveNwsAlerts.topEvent}`;
+              const lastWx = sim.wxLogLines[sim.wxLogLines.length - 1];
+              if (!lastWx || lastWx.text !== alertMsg) {
+                pushWxLog(alertMsg, '#ffbe3b', 'NWS');
+              }
             }
           });
         } else if (newMode === 'AIRSPACE_RADAR') {
@@ -3410,6 +3524,9 @@
           sim.activeStory = { title: 'RANGE HOLD // COUNTDOWN TELEMETRY', clockCode: pickSceneClockCode('RANGE_HOLD', null), tMinusSec: startSec, lastTickAt: performance.now(), holdPhase: false };
           pushLog(`T-${formatTMinus(startSec)} // TERMINAL COUNTDOWN ACTIVE`, '#4dff5e', 'RNG');
           pushLog('POLL: RANGE SAFETY [GO] // WEATHER [GO]', '#4dff5e', 'RNG');
+          if (liveLaunch.status === 'LIVE' && liveLaunch.name) {
+            pushLog(`LL2 MISSION: ${liveLaunch.name} @ ${liveLaunch.pad}`, '#5ce8ff', 'LL2');
+          }
           pushLog('HOLD-FIRE // UPPER-LEVEL SHEAR CHECK', '#ffbe3b', 'RNG');
         } else if (newMode === 'INITIAL_BOOT') {
           if (wasOff) triggerCrtPowerOn(950);
@@ -3869,7 +3986,9 @@
           ? 'COLD BOOT // SUBSYSTEM SELF-TEST'
           : (sim.activeStory ? sim.activeStory.title : 'AEGIS-84 TELEMETRY CONSOLE');
         const modeTitle = rawModeTitle;
-        const renderedTitle = wrapLinesToWidth(crtCtx, modeTitle, safeW)[0] || modeTitle;
+        const holdSuffix = sim.holdScene ? ' [HOLD]' : '';
+        const titleWithHold = `${modeTitle}${holdSuffix}`;
+        const renderedTitle = wrapLinesToWidth(crtCtx, titleWithHold, safeW)[0] || titleWithHold;
         crtCtx.textAlign = 'left';
         crtCtx.fillText(renderedTitle, ts.x, ts.y + 22);
         if (renderedTitle === 'AEGIS-84 TELEMETRY CONSOLE') {
@@ -4911,15 +5030,21 @@
         });
       }
 
-      const diagRefreshState = { radar: '', airspace: '', orbit: '', solar: '', seismic: '', nws: '' };
+      const diagRefreshState = { radar: '', airspace: '', orbit: '', solar: '', seismic: '', nws: '', swpc: '', chrono: '', launch: '' };
+      const diagLastRefreshAt = { radar: 0, airspace: 0, orbit: 0, solar: 0, seismic: 0, nws: 0, swpc: 0, chrono: 0, launch: 0 };
+      function formatPollAgo(tsMs) {
+        if (!tsMs) return 'NEVER';
+        const sec = Math.max(0, Math.round((Date.now() - tsMs) / 1000));
+        return sec < 60 ? `${sec}s ago` : `${Math.round(sec / 60)}m ago`;
+      }
       function pillHtml(key, fallbackText, fallbackCls = '') {
         const st = diagRefreshState[key];
-        if (st === 'REFRESHING') return '<span class="diag-pill refreshing">REFRESHING...</span>';
+        if (st === 'REFRESHING') return `<button type="button" class="diag-pill refreshing" data-diag-feed="${key}" title="Refreshing...">REFRESHING...</button>`;
         if (st) {
           const isErr = /ERR|OFFLINE|NO LOC|FALLBACK/i.test(st);
-          return `<span class="diag-pill ${isErr ? 'err' : 'ok'}">${st}</span>`;
+          return `<button type="button" class="diag-pill ${isErr ? 'err' : 'ok'}" data-diag-feed="${key}" title="Click to refresh">${st}</button>`;
         }
-        return `<span class="diag-pill ${fallbackCls}">${fallbackText}</span>`;
+        return `<button type="button" class="diag-pill ${fallbackCls}" data-diag-feed="${key}" title="Click to refresh">${fallbackText}</button>`;
       }
       function renderLiveFeedDiagnostics() {
         const rEl = document.getElementById('diag-radar');
@@ -4929,13 +5054,19 @@
         const qEl = document.getElementById('diag-seismic');
         const nEl = document.getElementById('diag-nws');
         const airMode = getAirspaceModeLabel();
-        const headRight = (key, fb, fn) => `<span style="display:flex;align-items:center;gap:4px;">${pillHtml(key, fb)}<button type="button" class="diag-refresh-btn" data-diag-feed="${fn}">↻</button></span>`;
-        if (rEl) rEl.innerHTML = `<div class="diag-head"><span>RAINVIEWER</span>${headRight('radar', liveRadar.status, 'radar')}</div><div>STATUS: ${liveRadar.status}</div><div>FRAMES: ${liveRadar.frames.length} · ${liveRadar.sourceMode}</div><div>AGE: ${formatAgeMin(liveRadar.fetchedAt)}</div>`;
-        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}</div><div>TRACKS: ${sim.liveFlights.length}</div><div>CACHE: ${formatAgeMin(sim.flightCacheUpdatedAt)}</div>`;
-        if (oEl) oEl.innerHTML = `<div class="diag-head"><span>ORBIT / ISS</span>${headRight('orbit', liveOrbit.status, 'orbit')}</div><div>STATUS: ${liveOrbit.status}</div><div>TRACKS: ${liveOrbit.tracks.size}</div><div>AGE: ${formatAgeMin(liveOrbit.fetchedAt)}</div>`;
-        if (sEl) sEl.innerHTML = `<div class="diag-head"><span>NOAA SOLAR</span>${headRight('solar', liveSolar.status, 'solar')}</div><div>STATUS: ${liveSolar.status}${liveSolar.error ? ` (${liveSolar.error})` : ''}</div><div>KP: ${Number.isFinite(liveSolar.kp) ? liveSolar.kp.toFixed(1) : '--'}</div><div>AGE: ${formatAgeMin(liveSolar.fetchedAt)}</div>`;
-        if (qEl) qEl.innerHTML = `<div class="diag-head"><span>USGS SEISMIC</span>${headRight('seismic', liveSeismic.status, 'seismic')}</div><div>STATUS: ${liveSeismic.status}${liveSeismic.error ? ` (${liveSeismic.error})` : ''}</div><div>M2.5+: ${liveSeismic.count}${liveSeismic.maxMag !== null ? ` (MAX M${liveSeismic.maxMag.toFixed(1)})` : ''}</div><div>AGE: ${formatAgeMin(liveSeismic.fetchedAt)}</div>`;
-        if (nEl) nEl.innerHTML = `<div class="diag-head"><span>NWS ALERTS</span>${headRight('nws', liveNwsAlerts.status, 'nws')}</div><div>STATUS: ${liveNwsAlerts.status}${liveNwsAlerts.error ? ` (${liveNwsAlerts.error})` : ''}</div><div>ACTIVE: ${liveNwsAlerts.count}${liveNwsAlerts.topEvent ? ` · ${liveNwsAlerts.topEvent}` : ''}</div><div>AGE: ${formatAgeMin(liveNwsAlerts.fetchedAt)}</div>`;
+        const headRight = (key, fb) => pillHtml(key, fb);
+        if (rEl) rEl.innerHTML = `<div class="diag-head"><span>RAINVIEWER</span>${headRight('radar', liveRadar.status, 'radar')}</div><div>STATUS: ${liveRadar.status}</div><div>FRAMES: ${liveRadar.frames.length} · ${liveRadar.sourceMode}</div><div>AGE: ${formatAgeMin(liveRadar.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.radar)}</div>`;
+        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}</div><div>TRACKS: ${sim.liveFlights.length}</div><div>CACHE: ${formatAgeMin(sim.flightCacheUpdatedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.airspace)}</div>`;
+        if (oEl) oEl.innerHTML = `<div class="diag-head"><span>ORBIT / ISS</span>${headRight('orbit', liveOrbit.status, 'orbit')}</div><div>STATUS: ${liveOrbit.status}</div><div>TRACKS: ${liveOrbit.tracks.size}</div><div>AGE: ${formatAgeMin(liveOrbit.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.orbit)}</div>`;
+        if (sEl) sEl.innerHTML = `<div class="diag-head"><span>NOAA SOLAR</span>${headRight('solar', liveSolar.status, 'solar')}</div><div>STATUS: ${liveSolar.status}${liveSolar.error ? ` (${liveSolar.error})` : ''}</div><div>KP: ${Number.isFinite(liveSolar.kp) ? liveSolar.kp.toFixed(1) : '--'}</div><div>AGE: ${formatAgeMin(liveSolar.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.solar)}</div>`;
+        if (qEl) qEl.innerHTML = `<div class="diag-head"><span>USGS SEISMIC</span>${headRight('seismic', liveSeismic.status, 'seismic')}</div><div>STATUS: ${liveSeismic.status}${liveSeismic.error ? ` (${liveSeismic.error})` : ''}</div><div>M2.5+: ${liveSeismic.count}${liveSeismic.maxMag !== null ? ` (MAX M${liveSeismic.maxMag.toFixed(1)})` : ''}</div><div>AGE: ${formatAgeMin(liveSeismic.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.seismic)}</div>`;
+        if (nEl) nEl.innerHTML = `<div class="diag-head"><span>NWS ALERTS</span>${headRight('nws', liveNwsAlerts.status, 'nws')}</div><div>STATUS: ${liveNwsAlerts.status}${liveNwsAlerts.error ? ` (${liveNwsAlerts.error})` : ''}</div><div>ACTIVE: ${liveNwsAlerts.count}${liveNwsAlerts.topEvent ? ` · ${liveNwsAlerts.topEvent}` : ''}</div><div>AGE: ${formatAgeMin(liveNwsAlerts.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.nws)}</div>`;
+        const swEl = document.getElementById('diag-swpc');
+        const chEl = document.getElementById('diag-chrono');
+        const llEl = document.getElementById('diag-launch');
+        if (swEl) swEl.innerHTML = `<div class="diag-head"><span>SWPC WIND/X</span>${headRight('swpc', liveSwpcWind.status, 'swpc')}</div><div>SPD: ${Number.isFinite(liveSwpcWind.speedKmS) ? Math.round(liveSwpcWind.speedKmS) + ' km/s' : '--'}</div><div>BZ: ${Number.isFinite(liveSwpcWind.bzNt) ? liveSwpcWind.bzNt.toFixed(1) + ' nT' : '--'}</div><div>AGE: ${formatAgeMin(liveSwpcWind.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.swpc)}</div>`;
+        if (chEl) chEl.innerHTML = `<div class="diag-head"><span>TIME / SYNC</span>${headRight('chrono', liveChrono.status, 'chrono')}</div><div>OFFSET: ${Number.isFinite(liveChrono.offsetMs) ? liveChrono.offsetMs + 'ms' : '--'}</div><div>UTC: ${liveChrono.utcIso || '--'}</div><div>AGE: ${formatAgeMin(liveChrono.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.chrono)}</div>`;
+        if (llEl) llEl.innerHTML = `<div class="diag-head"><span>LAUNCH / LL2</span>${headRight('launch', liveLaunch.status, 'launch')}</div><div>${liveLaunch.name || '--'}</div><div>${liveLaunch.pad || '--'}</div><div>AGE: ${formatAgeMin(liveLaunch.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.launch)}</div>`;
       }
       async function refreshSingleDiagFeed(feed) {
         const map = {
@@ -4944,34 +5075,50 @@
           orbit: [() => pollLiveOrbitTelemetry(true), () => `DONE · ${liveOrbit.status}`],
           solar: [() => pollLiveSolar(true), () => `DONE · ${liveSolar.status}`],
           seismic: [() => pollLiveSeismic(true), () => `DONE · ${liveSeismic.status}`],
-          nws: [() => pollLiveNwsAlerts(true), () => `DONE · ${liveNwsAlerts.status}`]
+          nws: [() => pollLiveNwsAlerts(true), () => `DONE · ${liveNwsAlerts.status}`],
+          swpc: [() => pollLiveSwpcWind(true), () => `DONE · ${liveSwpcWind.status}`],
+          chrono: [() => pollLiveChrono(true), () => `DONE · ${liveChrono.status}`],
+          launch: [() => pollLiveLaunch(true), () => `DONE · ${liveLaunch.status}`]
         };
         const entry = map[feed];
         if (!entry) return;
         diagRefreshState[feed] = 'REFRESHING';
         renderLiveFeedDiagnostics();
-        await Promise.allSettled([entry[0]()]);
+        await Promise.race([
+          Promise.allSettled([entry[0]()]),
+          new Promise((r) => setTimeout(r, 7000))
+        ]);
+        diagLastRefreshAt[feed] = Date.now();
         diagRefreshState[feed] = entry[1]();
         renderLiveFeedDiagnostics();
       }
       document.getElementById('live-feed-diags')?.addEventListener('click', (e) => {
-        const btn = e.target.closest('.diag-refresh-btn');
+        const btn = e.target.closest('.diag-pill[data-diag-feed]');
         if (btn && btn.dataset.diagFeed) refreshSingleDiagFeed(btn.dataset.diagFeed);
       });
       document.getElementById('btn-refresh-diags')?.addEventListener('click', async () => {
         Object.keys(diagRefreshState).forEach((k) => { diagRefreshState[k] = 'REFRESHING'; });
         renderLiveFeedDiagnostics();
         await Promise.allSettled([
-          pollLiveRadarTiles(true).then(() => { diagRefreshState.radar = `DONE · ${liveRadar.status}`; }),
-          pollOverheadAirspace(true).then(() => { diagRefreshState.airspace = `DONE · ${getAirspaceModeLabel()}`; }),
-          pollLiveOrbitTelemetry(true).then(() => { diagRefreshState.orbit = `DONE · ${liveOrbit.status}`; }),
-          pollLiveSolar(true).then(() => { diagRefreshState.solar = `DONE · ${liveSolar.status}`; }),
-          pollLiveSeismic(true).then(() => { diagRefreshState.seismic = `DONE · ${liveSeismic.status}`; }),
-          pollLiveNwsAlerts(true).then(() => { diagRefreshState.nws = `DONE · ${liveNwsAlerts.status}`; })
+          pollLiveRadarTiles(true).then(() => { diagLastRefreshAt.radar = Date.now(); diagRefreshState.radar = `DONE · ${liveRadar.status}`; }),
+          pollOverheadAirspace(true).then(() => { diagLastRefreshAt.airspace = Date.now(); diagRefreshState.airspace = `DONE · ${getAirspaceModeLabel()}`; }),
+          pollLiveOrbitTelemetry(true).then(() => { diagLastRefreshAt.orbit = Date.now(); diagRefreshState.orbit = `DONE · ${liveOrbit.status}`; }),
+          pollLiveSolar(true).then(() => { diagLastRefreshAt.solar = Date.now(); diagRefreshState.solar = `DONE · ${liveSolar.status}`; }),
+          pollLiveSeismic(true).then(() => { diagLastRefreshAt.seismic = Date.now(); diagRefreshState.seismic = `DONE · ${liveSeismic.status}`; }),
+          pollLiveNwsAlerts(true).then(() => { diagLastRefreshAt.nws = Date.now(); diagRefreshState.nws = `DONE · ${liveNwsAlerts.status}`; }),
+          pollLiveSwpcWind(true).then(() => { diagLastRefreshAt.swpc = Date.now(); diagRefreshState.swpc = `DONE · ${liveSwpcWind.status}`; }),
+          pollLiveChrono(true).then(() => { diagLastRefreshAt.chrono = Date.now(); diagRefreshState.chrono = `DONE · ${liveChrono.status}`; }),
+          pollLiveLaunch(true).then(() => { diagLastRefreshAt.launch = Date.now(); diagRefreshState.launch = `DONE · ${liveLaunch.status}`; })
         ]);
         renderLiveFeedDiagnostics();
       });
-      document.getElementById('cfg-hold-scene')?.addEventListener('change', (e) => { sim.holdScene = !!e.target.checked; });
+      function syncActiveScenePill() {
+        const el = document.getElementById('settings-active-pill');
+        if (!el) return;
+        const tag = (sim.mode === 'ANOMALY' && sim.anomalyEvent) ? `ANOMALY:${sim.anomalyEvent.type}` : sim.mode;
+        el.textContent = `ACTIVE: ${tag}${sim.holdScene ? ' · HELD' : ''}`;
+      }
+      document.getElementById('cfg-hold-scene')?.addEventListener('change', (e) => { sim.holdScene = !!e.target.checked; syncActiveScenePill(); });
       document.getElementById('cfg-import-json-input')?.addEventListener('change', (e) => {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
@@ -5002,7 +5149,7 @@
         if (e.target.closest('#settings-panel')) setUnsavedBadge(true);
       });
       settingsBackdropEl.addEventListener('change', (e) => {
-        if (e.target.id === 'cfg-scene-override') return;
+        if (e.target.id === 'cfg-scene-override' || e.target.id === 'cfg-hold-scene') return;
         if (e.target.closest('#settings-panel')) setUnsavedBadge(true);
       });
 
@@ -5020,14 +5167,35 @@
         renderGameRows();
         settingsBackdropEl.classList.add('open');
         const holdEl = document.getElementById('cfg-hold-scene'); if (holdEl) holdEl.checked = !!sim.holdScene;
+        syncActiveScenePill();
         setUnsavedBadge(false);
         renderLiveFeedDiagnostics();
         verifyZipPreview(zipCodeEl.value, openSeq);
         verifyDraftGames(openSeq);
       }
       function closeSettingsModal() { ++settingsOpenSeq; hideZipMatches(); settingsBackdropEl.classList.remove('open'); }
-      sceneOverrideEl.addEventListener('change', () => { const chosen = sceneOverrideEl.value; if (!chosen) return; closeSettingsModal(); if (chosen.startsWith('ANOMALY:')) setMode('ANOMALY', { forcedTag: chosen.slice(8) }); else setMode(chosen); });
+      function handleSceneOverrideSelection() {
+        const chosen = sceneOverrideEl.value;
+        if (!chosen) return;
+        closeSettingsModal();
+        if (chosen.startsWith('ANOMALY:')) {
+          const tag = chosen.slice(8);
+          if (sim.mode === 'ANOMALY' && sim.anomalyEvent && sim.anomalyEvent.type === tag) {
+            sim.anomalyEvent = null;
+          }
+          setMode('ANOMALY', { forcedTag: tag });
+        } else {
+          setMode(chosen);
+        }
+      }
+      sceneOverrideEl.addEventListener('change', handleSceneOverrideSelection);
+      sceneOverrideEl.addEventListener('click', (e) => {
+        if (e.target && e.target.tagName === 'OPTION' && e.target.value && e.target.value === sceneOverrideEl.value) {
+          handleSceneOverrideSelection();
+        }
+      });
       document.getElementById('btn-close-settings').addEventListener('click', closeSettingsModal);
+      settingsBackdropEl.addEventListener('click', (e) => { if (e.target === settingsBackdropEl) closeSettingsModal(); });
       document.getElementById('btn-add-game').addEventListener('click', () => { draftGames.push({ name: '', type: 'png', url: '' }); renderGameRows(); });
       function applySettingsChanges(shouldClose) {
         const prevCurved = !!cal.crtCurved, prevSfx = !!sfxEnabled, prevGps = !!locationConfig.gpsEnabled;
