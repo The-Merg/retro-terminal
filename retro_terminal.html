@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.75';
+      const APP_VERSION = 'v1.76';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -3883,20 +3883,29 @@
           for (let i = 0; i <= Math.min(c64.loadLineIdx, c64.loadLines.length - 1); i++) { drawC64CharsetLine(ctx, i < c64.loadLineIdx ? c64.loadLines[i] : c64.loadLines[i].slice(0, c64.loadCharIdx), anchor.x, curY, pxScale, C64_INK_COLOR); curY += i === 1 ? anchor.groupGap : anchor.step; }
           return;
         }
-        const mBox = computeMediaBoxRect(cal.crtQuad, cal.crtArcs, cal.mediaBox);
+        ctx.save();
+        buildCrtEnvelopePath(ctx, cal.crtQuad, cal.crtArcs, 2);
+        ctx.clip();
+        const b = r43.bounds;
         if (c64.phase === 'LOADING') {
           if (c64ActiveVideoEl && c64VideoReady) {
-            drawContainedMedia(ctx, c64ActiveVideoEl, c64ActiveVideoEl.videoWidth, c64ActiveVideoEl.videoHeight, mBox, '#18134c');
-          } else { ctx.fillStyle = '#18134c'; ctx.fillRect(r43.x, r43.y, r43.w, r43.h); }
+            ctx.drawImage(c64ActiveVideoEl, b.minX, b.minY, Math.max(1, b.maxX - b.minX), Math.max(1, b.maxY - b.minY));
+          } else {
+            ctx.fillStyle = '#18134c';
+            ctx.fillRect(b.minX, b.minY, Math.max(1, b.maxX - b.minX), Math.max(1, b.maxY - b.minY));
+          }
+          ctx.restore();
           return;
         }
         if (imgEntry && imgEntry.loaded) {
-          drawContainedMedia(ctx, imgEntry.img, imgEntry.img.naturalWidth, imgEntry.img.naturalHeight, mBox, '#000000');
+          ctx.drawImage(imgEntry.img, b.minX, b.minY, Math.max(1, b.maxX - b.minX), Math.max(1, b.maxY - b.minY));
+          ctx.restore();
           return;
         }
         if (noGameEntry && noGameEntry.loaded) {
-          drawContainedMedia(ctx, noGameEntry.img, noGameEntry.img.naturalWidth, noGameEntry.img.naturalHeight, mBox, '#000000');
+          ctx.drawImage(noGameEntry.img, b.minX, b.minY, Math.max(1, b.maxX - b.minX), Math.max(1, b.maxY - b.minY));
         }
+        ctx.restore();
       }
 
       /* ---------------------------------------------------------
@@ -4698,7 +4707,6 @@
           { id: 'sfxSwitch', label: 'SFX SW', x: hw.sfxSwitch.cx, y: hw.sfxSwitch.cy, obj: hw.sfxSwitch, kind: 'cxy' },
           { id: 'sfxOff', label: 'SFX OFF GFX', x: hw.sfxOff.cx, y: hw.sfxOff.cy, obj: hw.sfxOff, kind: 'cxy' },
           { id: 'keyhole', label: 'KEYHOLE', x: hw.keyhole.cx, y: hw.keyhole.cy, obj: hw.keyhole, kind: 'cxy' },
-          { id: 'mediaBox.inset', label: 'MEDIA INSET', x: r43.x + (cal.mediaBox.insetX || 0), y: r43.y + (cal.mediaBox.insetY || 0), obj: cal.mediaBox, r43, kind: 'mediaInset' }
         ];
         cal.leds.forEach((led) => handles.push({ id: `led:${led.id}`, label: led.label, x: led.x, y: led.y, obj: led, kind: 'xy' }));
         return handles;
@@ -4850,8 +4858,6 @@
         buildBarrelCrtPath(overlayCtx, cal.crtQuad, cal.crtArcs, 0);
         overlayCtx.setLineDash([8, 6]); overlayCtx.lineWidth = 2; overlayCtx.strokeStyle = 'rgba(77, 255, 94, 0.85)'; overlayCtx.stroke(); overlayCtx.setLineDash([]);
         overlayCtx.strokeStyle = '#ffcc33'; overlayCtx.lineWidth = 2; overlayCtx.strokeRect(cal.textSafe.x, cal.textSafe.y, cal.textSafe.w, cal.textSafe.h);
-        const mbRect = computeMediaBoxRect(cal.crtQuad, cal.crtArcs, cal.mediaBox);
-        overlayCtx.setLineDash([5, 5]); overlayCtx.strokeStyle = 'rgba(125, 255, 179, 0.85)'; overlayCtx.strokeRect(mbRect.x, mbRect.y, mbRect.w, mbRect.h); overlayCtx.setLineDash([]);
         const sc = cal.scope, clipR = Math.max(20, sc.clipR || sc.r || 126);
         overlayCtx.setLineDash([6, 5]); overlayCtx.strokeStyle = 'rgba(92, 232, 255, 0.85)'; overlayCtx.beginPath(); overlayCtx.arc(sc.cx, sc.cy, clipR, 0, Math.PI * 2); overlayCtx.stroke(); overlayCtx.setLineDash([]);
 
