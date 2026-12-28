@@ -319,6 +319,7 @@
       grid-template-columns: repeat(3, 1fr);
       gap: 8px;
     }
+    @media (max-width: 680px) { .diag-grid { grid-template-columns: repeat(2, 1fr); } }
     .diag-card {
       background: rgba(10, 18, 24, 0.78);
       border: 1px solid rgba(92, 232, 255, 0.28);
@@ -440,6 +441,9 @@
           <div class="diag-card" id="diag-radar"><div class="diag-head">RAINVIEWER</div><div>--</div></div>
           <div class="diag-card" id="diag-airspace"><div class="diag-head">AIRSPACE</div><div>--</div></div>
           <div class="diag-card" id="diag-orbit"><div class="diag-head">ORBIT / ISS</div><div>--</div></div>
+          <div class="diag-card" id="diag-solar"><div class="diag-head">NOAA SOLAR</div><div>--</div></div>
+          <div class="diag-card" id="diag-seismic"><div class="diag-head">USGS SEISMIC</div><div>--</div></div>
+          <div class="diag-card" id="diag-nws"><div class="diag-head">NWS ALERTS</div><div>--</div></div>
         </div>
 
         <div class="section-bar">
@@ -518,8 +522,8 @@
         <div class="footer-group">
           <label class="hud-btn" for="cfg-import-json-input" style="cursor:pointer;">IMPORT JSON</label>
           <input type="file" id="cfg-import-json-input" accept="application/json,.json" style="display:none;" />
-          <button class="hud-btn" id="btn-copy-games-json">COPY JSON</button>
-          <button class="hud-btn" id="btn-download-games-json">DOWNLOAD JSON</button>
+          <button class="hud-btn" id="btn-download-games-json">EXPORT JSON</button>
+          <button class="hud-btn" id="btn-apply-settings">APPLY</button>
           <button class="hud-btn active" id="btn-save-games-json">APPLY &amp; SAVE</button>
         </div>
       </div>
@@ -530,7 +534,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.81';
+      const APP_VERSION = 'v1.83';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2712,6 +2716,95 @@
       }
       setInterval(() => { if (!document.hidden) pollLiveOrbitTelemetry(false); }, 120000);
 
+      /* ---------------------------------------------------------
+         Live Space Weather (NOAA SWPC), Seismic (USGS), & NWS Alerts
+      --------------------------------------------------------- */
+      const liveSolar = { status: 'IDLE', kp: null, flux: null, fetchedAt: 0, error: '' };
+      const liveSeismic = { status: 'IDLE', count: 0, maxMag: null, topPlace: '', fetchedAt: 0, error: '' };
+      const liveNwsAlerts = { status: 'IDLE', count: 0, topEvent: '', fetchedAt: 0, error: '' };
+
+      async function pollLiveSolar(force = false) {
+        const now = Date.now();
+        if (!force && liveSolar.status === 'LIVE' && now - liveSolar.fetchedAt < 5 * 60 * 1000) return;
+        try {
+          const res = await fetch('https://services.swpc.noaa.gov/json/planetary_k_index_1m.json', { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const last = Array.isArray(data) && data.length ? data[data.length - 1] : null;
+          if (!last) throw new Error('EMPTY');
+          liveSolar.kp = Number(last.kp_index ?? last.estimated_kp ?? 0);
+          liveSolar.status = 'LIVE';
+          liveSolar.fetchedAt = now;
+          liveSolar.error = '';
+        } catch (err) {
+          liveSolar.status = liveSolar.fetchedAt ? 'CACHED' : 'ERR';
+          liveSolar.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
+        }
+      }
+
+      async function pollLiveSeismic(force = false) {
+        const now = Date.now();
+        if (!force && liveSeismic.status === 'LIVE' && now - liveSeismic.fetchedAt < 5 * 60 * 1000) return;
+        try {
+          const res = await fetch('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson', { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const feats = (data && Array.isArray(data.features)) ? data.features : [];
+          let maxMag = null, topPlace = '';
+          feats.forEach((f) => {
+            const m = Number(f && f.properties && f.properties.mag);
+            if (Number.isFinite(m) && (maxMag === null || m > maxMag)) {
+              maxMag = m;
+              topPlace = String(f.properties.place || '').toUpperCase().slice(0, 26);
+            }
+          });
+          liveSeismic.count = feats.length;
+          liveSeismic.maxMag = maxMag;
+          liveSeismic.topPlace = topPlace;
+          liveSeismic.status = 'LIVE';
+          liveSeismic.fetchedAt = now;
+          liveSeismic.error = '';
+        } catch (err) {
+          liveSeismic.status = liveSeismic.fetchedAt ? 'CACHED' : 'ERR';
+          liveSeismic.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
+        }
+      }
+
+      async function pollLiveNwsAlerts(force = false) {
+        const now = Date.now();
+        if (!Number.isFinite(locationConfig.lat) || !Number.isFinite(locationConfig.lon)) {
+          liveNwsAlerts.status = 'NO LOC';
+          return;
+        }
+        if (!force && liveNwsAlerts.status === 'LIVE' && now - liveNwsAlerts.fetchedAt < 5 * 60 * 1000) return;
+        try {
+          const pt = `${locationConfig.lat.toFixed(4)},${locationConfig.lon.toFixed(4)}`;
+          const res = await fetch(`https://api.weather.gov/alerts/active?point=${pt}`, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const feats = (data && Array.isArray(data.features)) ? data.features : [];
+          liveNwsAlerts.count = feats.length;
+          liveNwsAlerts.topEvent = feats.length ? String((feats[0].properties && feats[0].properties.event) || 'ALERT').toUpperCase().slice(0, 24) : 'NONE';
+          liveNwsAlerts.status = 'LIVE';
+          liveNwsAlerts.fetchedAt = now;
+          liveNwsAlerts.error = '';
+        } catch (err) {
+          liveNwsAlerts.status = liveNwsAlerts.fetchedAt ? 'CACHED' : 'ERR';
+          liveNwsAlerts.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
+        }
+      }
+
+      pollLiveSolar(false);
+      pollLiveSeismic(false);
+      setTimeout(() => { if (!document.hidden) pollLiveNwsAlerts(false); }, 1800);
+      setInterval(() => {
+        if (document.hidden) return;
+        pollLiveSolar(false);
+        pollLiveSeismic(false);
+        pollLiveNwsAlerts(false);
+      }, 10 * 60 * 1000);
+
+
       const TAPE_REELS = [
         'TAPE-01 // DEC-VT84 KERNEL DUMP [OK]',
         'TAPE-02 // BOOTSTRAP LOADER REV 4.2 [OK]',
@@ -4709,13 +4802,20 @@
         const rEl = document.getElementById('diag-radar');
         const aEl = document.getElementById('diag-airspace');
         const oEl = document.getElementById('diag-orbit');
+        const sEl = document.getElementById('diag-solar');
+        const qEl = document.getElementById('diag-seismic');
+        const nEl = document.getElementById('diag-nws');
         if (rEl) rEl.innerHTML = `<div class="diag-head">RAINVIEWER</div><div>STATUS: ${liveRadar.status}</div><div>FRAMES: ${liveRadar.frames.length} · ${liveRadar.sourceMode}</div><div>AGE: ${formatAgeMin(liveRadar.fetchedAt)}</div>`;
         if (aEl) aEl.innerHTML = `<div class="diag-head">AIRSPACE</div><div>MODE: ${getAirspaceModeLabel()}</div><div>TRACKS: ${sim.liveFlights.length}</div><div>CACHE: ${formatAgeMin(sim.flightCacheUpdatedAt)}</div>`;
         if (oEl) oEl.innerHTML = `<div class="diag-head">ORBIT / ISS</div><div>STATUS: ${liveOrbit.status}</div><div>TRACKS: ${liveOrbit.tracks.size}</div><div>AGE: ${formatAgeMin(liveOrbit.fetchedAt)}</div>`;
+        if (sEl) sEl.innerHTML = `<div class="diag-head">NOAA SOLAR</div><div>STATUS: ${liveSolar.status}${liveSolar.error ? ` (${liveSolar.error})` : ''}</div><div>KP: ${Number.isFinite(liveSolar.kp) ? liveSolar.kp.toFixed(1) : '--'}</div><div>AGE: ${formatAgeMin(liveSolar.fetchedAt)}</div>`;
+        if (qEl) qEl.innerHTML = `<div class="diag-head">USGS SEISMIC</div><div>STATUS: ${liveSeismic.status}${liveSeismic.error ? ` (${liveSeismic.error})` : ''}</div><div>M2.5+: ${liveSeismic.count}${liveSeismic.maxMag !== null ? ` (MAX M${liveSeismic.maxMag.toFixed(1)})` : ''}</div><div>AGE: ${formatAgeMin(liveSeismic.fetchedAt)}</div>`;
+        if (nEl) nEl.innerHTML = `<div class="diag-head">NWS ALERTS</div><div>STATUS: ${liveNwsAlerts.status}${liveNwsAlerts.error ? ` (${liveNwsAlerts.error})` : ''}</div><div>ACTIVE: ${liveNwsAlerts.count}${liveNwsAlerts.topEvent ? ` · ${liveNwsAlerts.topEvent}` : ''}</div><div>AGE: ${formatAgeMin(liveNwsAlerts.fetchedAt)}</div>`;
       }
       document.getElementById('btn-refresh-diags')?.addEventListener('click', () => {
         pollLiveRadarTiles(true); pollOverheadAirspace(true); pollLiveOrbitTelemetry(true);
-        setTimeout(renderLiveFeedDiagnostics, 600);
+        pollLiveSolar(true); pollLiveSeismic(true); pollLiveNwsAlerts(true);
+        setTimeout(renderLiveFeedDiagnostics, 800);
       });
       document.getElementById('cfg-hold-scene')?.addEventListener('change', (e) => { sim.holdScene = !!e.target.checked; });
       document.getElementById('cfg-dwell-sec')?.addEventListener('change', (e) => {
@@ -4773,7 +4873,7 @@
       sceneOverrideEl.addEventListener('change', () => { const chosen = sceneOverrideEl.value; if (!chosen) return; closeSettingsModal(); if (chosen.startsWith('ANOMALY:')) setMode('ANOMALY', { forcedTag: chosen.slice(8) }); else setMode(chosen); });
       document.getElementById('btn-close-settings').addEventListener('click', closeSettingsModal);
       document.getElementById('btn-add-game').addEventListener('click', () => { draftGames.push({ name: '', type: 'png', url: '' }); renderGameRows(); });
-      document.getElementById('btn-save-games-json').addEventListener('click', () => {
+      function applySettingsChanges(shouldClose) {
         const prevCurved = !!cal.crtCurved, prevSfx = !!sfxEnabled, prevGps = !!locationConfig.gpsEnabled;
         const prevSimAir = !!locationConfig.simulateAirspace;
         const nextCurved = !!curvedToggleEl.checked, nextSfx = !!sfxToggleEl.checked, nextGps = !!gpsEnabledEl.checked;
@@ -4786,7 +4886,6 @@
         locationConfig.zip = zipCodeEl.value.trim();
         gameConfigs = draftGames.filter((g) => g.name.trim());
         saveTerminalState();
-        closeSettingsModal();
         syncTelemetryStatusLog('CFG');
         if (prevCurved !== nextCurved) pushLog(`CRT CURVE -> ${nextCurved ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
         if (prevSfx !== nextSfx) pushLog(`SOUND F/X -> ${nextSfx ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
@@ -4796,9 +4895,12 @@
           pollOverheadAirspace(true).then(() => { if (sim.mode === 'AIRSPACE_RADAR') setMode('AIRSPACE_RADAR', { silent: true }); });
         }
         if (!prevGps && nextGps) triggerPermissionGrantRecheck();
-      });
+        if (shouldClose) closeSettingsModal();
+        else settingsStatusEl.textContent = 'Applied.';
+      }
+      document.getElementById('btn-apply-settings')?.addEventListener('click', () => applySettingsChanges(false));
+      document.getElementById('btn-save-games-json').addEventListener('click', () => applySettingsChanges(true));
       document.getElementById('btn-verify-games').addEventListener('click', () => verifyDraftGames());
-      document.getElementById('btn-copy-games-json').addEventListener('click', () => { navigator.clipboard?.writeText(JSON.stringify(buildTerminalConfigPayload(), null, 2)).catch(() => {}); });
       document.getElementById('btn-download-games-json').addEventListener('click', () => { const blob = new Blob([JSON.stringify(buildTerminalConfigPayload(), null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'retro_terminal_config.json'; a.click(); });
       folderInputEl.addEventListener('change', (e) => { const files = Array.from(e.target.files || []); sessionBlobUrls.clear(); files.forEach((f) => sessionBlobUrls.set(f.name.toLowerCase(), URL.createObjectURL(f))); localSummaryEl.textContent = `Mounted ${files.length} local files.`; verifyDraftGames(); });
 
