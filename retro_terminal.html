@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.76';
+      const APP_VERSION = 'v1.77';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -3790,11 +3790,13 @@
           const wrapped = renderCrtScreen[cacheSlot];
           const maxVis = Math.max(1, Math.floor((ts.h - topPad - bottomGuard) / lineH));
           const visibleRows = wrapped.slice(-maxVis);
+          const bottomBaselineY = ts.y + ts.h - bottomGuard;
+          const startY = bottomBaselineY - (visibleRows.length - 1) * lineH;
           crtCtx.save();
           crtCtx.beginPath();
           crtCtx.rect(ts.x, ts.y + 38, safeW, Math.max(20, ts.h - 38));
           crtCtx.clip();
-          visibleRows.forEach((r, idx) => { crtCtx.fillStyle = r.color; crtCtx.fillText(r.text, ts.x, ts.y + topPad + idx * lineH); });
+          visibleRows.forEach((r, idx) => { crtCtx.fillStyle = r.color; crtCtx.fillText(r.text, ts.x, startY + idx * lineH); });
           crtCtx.restore();
           if (sim.mode === 'GRID_PWR' && sim.amberRain && sim.collapsePhase === 'NONE' && !sim.powerOff && sim.drainProgress >= 0.65) {
             renderAmberRainOverlay(crtCtx, sim.amberRain, ts, sim.drainProgress);
