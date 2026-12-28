@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.69';
+      const APP_VERSION = 'v1.71';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -3548,7 +3548,7 @@
       function renderCrtScreen(now) {
         crtCtx.clearRect(0, 0, 1920, 1080);
         crtCtx.save();
-        buildBarrelCrtPath(crtCtx, cal.crtQuad, cal.crtArcs, 0);
+        buildBarrelCrtPath(crtCtx, cal.crtQuad, cal.crtArcs, 2);
         crtCtx.clip();
         if (sim.powerOff) { crtCtx.restore(); applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds); return; }
 
@@ -3835,7 +3835,16 @@
           crtCtx.restore();
         }
         drawProminentCrtScanlines(crtCtx, 130, 150, 990, 770);
-        crtCtx.restore(); applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds);
+        crtCtx.restore();
+        // Erase any subpixel green edge fringe along the CRT clip boundary
+        crtCtx.save();
+        crtCtx.globalCompositeOperation = 'destination-out';
+        buildBarrelCrtPath(crtCtx, cal.crtQuad, cal.crtArcs, 2);
+        crtCtx.lineWidth = 2.5;
+        crtCtx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+        crtCtx.stroke();
+        crtCtx.restore();
+        applyCrtOutput(crtCanvas, compute4by3RectInsideCrt().bounds);
       }
 
       function renderC64Mode(ctx) {
