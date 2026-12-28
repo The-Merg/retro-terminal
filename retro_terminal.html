@@ -545,6 +545,7 @@
           <div class="diag-card" id="diag-swpc"><div class="diag-head">SWPC WIND/X</div><div>--</div></div>
           <div class="diag-card" id="diag-chrono"><div class="diag-head">TIME / SYNC</div><div>--</div></div>
           <div class="diag-card" id="diag-launch"><div class="diag-head">LAUNCH / LL2</div><div>--</div></div>
+          <div class="diag-card" id="diag-buoy"><div class="diag-head">NDBC BUOY</div><div>--</div></div>
         </div>
 
         <div class="section-bar">
@@ -594,7 +595,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.93';
+      const APP_VERSION = 'v1.95';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2451,7 +2452,7 @@
       function getAirspaceModeLabel() {
         if (sim.flightSource === 'LIVE') return 'LIVE';
         if (sim.flightSource === 'CACHED') return `CACHED ${formatAgeMin(sim.flightCacheUpdatedAt)}`;
-        if (sim.flightSource === 'EMPTY') return 'EMPTY';
+        if (sim.flightSource === 'EMPTY') return 'NO TRAFFIC';
         if (sim.flightSource === 'SIM' && locationConfig.simulateAirspace) return 'SIM';
         return 'OFFLINE';
       }
@@ -2789,6 +2790,42 @@
       const liveSwpcWind = { status: 'IDLE', speedKmS: null, bzNt: null, density: null, fetchedAt: 0, error: '' };
       const liveChrono = { status: 'IDLE', offsetMs: null, utcIso: '', tz: 'UTC', fetchedAt: 0, error: '' };
       const liveLaunch = { status: 'IDLE', name: '', pad: '', netIso: '', tMinusSec: null, fetchedAt: 0, error: '' };
+      const liveBuoy = { status: 'IDLE', stationId: '', name: '', distKm: null, wvhtM: null, dpdSec: null, wtmpC: null, presHpa: null, source: 'NONE', fetchedAt: 0, error: '' };
+      const COASTAL_BUOYS = [
+        { id: '44014', name: 'VIRGINIA BEACH', lat: 36.611, lon: -74.842 },
+        { id: '44009', name: 'DELAWARE BAY', lat: 38.461, lon: -74.703 },
+        { id: '44025', name: 'LONG ISLAND S', lat: 40.251, lon: -73.164 },
+        { id: '44065', name: 'NEW YORK HARBOR', lat: 40.369, lon: -73.703 },
+        { id: '44013', name: 'BOSTON APPROACH', lat: 42.346, lon: -70.651 },
+        { id: '41004', name: 'EDISTO S', lat: 32.501, lon: -79.099 },
+        { id: '46026', name: 'SAN FRANCISCO', lat: 37.759, lon: -122.833 },
+        { id: '46041', name: 'CAPE ELIZABETH', lat: 47.353, lon: -124.731 }
+      ];
+      function findNearestCoastalBuoy() {
+        const lat = Number.isFinite(locationConfig.lat) ? locationConfig.lat : 38.70;
+        const lon = Number.isFinite(locationConfig.lon) ? locationConfig.lon : -77.47;
+        let best = COASTAL_BUOYS[0], bestDist = Infinity;
+        for (const b of COASTAL_BUOYS) {
+          const d = haversineKm(lat, lon, b.lat, b.lon);
+          if (d < bestDist) { bestDist = d; best = b; }
+        }
+        return { buoy: best, distKm: Math.round(bestDist) };
+      }
+      function parseNdbcLatestText(txt) {
+        const lines = String(txt || '').split(/\r?\n/).filter((l) => l && !l.startsWith('#'));
+        if (lines.length < 1) return null;
+        const parts = lines[0].trim().split(/\s+/);
+        const num = (idx) => {
+          const v = Number(parts[idx]);
+          return (Number.isFinite(v) && v < 900) ? v : null;
+        };
+        return {
+          wvhtM: num(8),
+          dpdSec: num(9),
+          presHpa: num(12),
+          wtmpC: num(14)
+        };
+      }
 
       async function pollLiveSolar(force = false) {
         const now = Date.now();
@@ -2978,12 +3015,50 @@
         }
       }
 
-      setTimeout(() => { if (!document.hidden) { pollLiveSwpcWind(false); pollLiveChrono(false); pollLiveLaunch(false); } }, 2400);
+      async function pollLiveBuoy(force = false) {
+        const now = Date.now();
+        const { buoy, distKm } = findNearestCoastalBuoy();
+        liveBuoy.stationId = buoy.id;
+        liveBuoy.name = buoy.name;
+        liveBuoy.distKm = distKm;
+        if (!force && liveBuoy.status === 'LIVE' && now - liveBuoy.fetchedAt < 10 * 60 * 1000) return;
+        const directUrl = `https://www.ndbc.noaa.gov/data/realtime2/${encodeURIComponent(buoy.id)}.txt`;
+        const workerBase = (openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl)
+          ? String(openSkyConfig.workerUrl).trim().replace(/\/+$/, '')
+          : '';
+        const candidates = [
+          { url: directUrl, src: 'NDBC' },
+          ...(workerBase ? [{ url: `${workerBase}?buoy=${encodeURIComponent(buoy.id)}`, src: 'PROXY' }] : [])
+        ];
+        for (const cand of candidates) {
+          try {
+            const res = await fetch(cand.url, { cache: 'no-store' });
+            if (!res.ok) continue;
+            const txt = await res.text();
+            const parsed = parseNdbcLatestText(txt);
+            if (!parsed || (parsed.wvhtM === null && parsed.presHpa === null && parsed.wtmpC === null)) continue;
+            liveBuoy.wvhtM = parsed.wvhtM;
+            liveBuoy.dpdSec = parsed.dpdSec;
+            liveBuoy.presHpa = parsed.presHpa;
+            liveBuoy.wtmpC = parsed.wtmpC;
+            liveBuoy.source = cand.src;
+            liveBuoy.status = 'LIVE';
+            liveBuoy.fetchedAt = now;
+            liveBuoy.error = '';
+            return;
+          } catch (_) {}
+        }
+        liveBuoy.status = liveBuoy.fetchedAt ? 'CACHED' : 'ERR';
+        liveBuoy.error = workerBase ? 'CORS/PROXY' : 'CORS BLOCK';
+      }
+
+      setTimeout(() => { if (!document.hidden) { pollLiveSwpcWind(false); pollLiveChrono(false); pollLiveLaunch(false); pollLiveBuoy(false); } }, 2400);
       setInterval(() => {
         if (document.hidden) return;
         pollLiveSwpcWind(false);
         pollLiveChrono(false);
         pollLiveLaunch(false);
+        pollLiveBuoy(false);
       }, 10 * 60 * 1000);
 
       const TAPE_REELS = [
@@ -3486,7 +3561,13 @@
           sim.activeStory = { title: `AIRSPACE [${modeTag}] // ${AIR_SCENARIOS[pickVariation('air', AIR_SCENARIOS.length)]}`, clockCode: pickSceneClockCode('AIRSPACE_RADAR', null) };
           pushLog(`FEED MODE: ${modeTag}`, modeTag === 'LIVE' ? '#4dff5e' : (modeTag === 'SIM' ? '#ffbe3b' : '#5ce8ff'), 'AIR');
           if (!sim.liveFlights.length) {
-            pushLog(sim.flightSource === 'OFFLINE' ? 'WORKER UNAVAILABLE // NO LIVE FEED' : 'NO TRAFFIC DETECTED IN SECTOR', '#ffbe3b', 'AIR');
+            pushLog(
+              sim.flightSource === 'OFFLINE'
+                ? 'WORKER UNAVAILABLE // NO LIVE FEED'
+                : 'NO FLIGHTS LOCATED IN SECTOR // RADAR SWEEPING',
+              '#5ce8ff',
+              'AIR'
+            );
           } else {
             sim.liveFlights.forEach((f) => {
               f.trail = [];
@@ -3541,8 +3622,22 @@
           sim.activeStory = { title: 'SUB SONAR // HYDROPHONE ARRAY', clockCode: pickSceneClockCode('SUB_SONAR', null) };
           const hasWorker = !!(openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl);
           pushLog(`SONAR ARRAY LINK: ${hasWorker ? 'ACTIVE (PROXY)' : 'STANDBY (LOCAL)'}`, '#ffbe3b', 'SONR');
+          pollLiveBuoy(false).then(() => {
+            if (sim.mode === 'SUB_SONAR' && liveBuoy.stationId) {
+              const wv = Number.isFinite(liveBuoy.wvhtM) ? `${liveBuoy.wvhtM.toFixed(1)}m` : '--';
+              const dp = Number.isFinite(liveBuoy.dpdSec) ? `${Math.round(liveBuoy.dpdSec)}s` : '--';
+              const pr = Number.isFinite(liveBuoy.presHpa) ? `${Math.round(liveBuoy.presHpa)}hPa` : '--';
+              pushLog(`BUOY ${liveBuoy.stationId} (${liveBuoy.name}, ${liveBuoy.distKm}KM) [${liveBuoy.status}]: WVHT ${wv} DPD ${dp} PRES ${pr}`, '#5ce8ff', 'BUOY');
+            }
+          });
           const feedLbl = getAirspaceModeLabel();
-          pushLog(`SONAR CONTACT FEED: ${feedLbl} (${sim.liveFlights.length} TRACKS)`, '#ffbe3b', 'SONR');
+          pushLog(
+            sim.liveFlights.length
+              ? `SONAR CONTACT FEED: ${feedLbl} (${sim.liveFlights.length} TRACKS)`
+              : `SONAR CONTACT FEED: ${feedLbl} // NO CONTACTS DETECTED`,
+            sim.liveFlights.length ? '#ffbe3b' : '#5ce8ff',
+            'SONR'
+          );
           const subLabels = ['SSN-774', 'SSBN-73', 'SSK-21', 'MERCH-9', 'BIO-POD', 'TRAWL-4', 'ESCORT2', 'UNK-SUB'];
           sim.liveFlights.forEach((f, idx) => {
             if (f.bogey) {
@@ -4695,6 +4790,13 @@
           rackCtx.strokeStyle = '#5ce8ff'; rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, ringR, 0, Math.PI * 2); rackCtx.stroke();
           const subLabels = ['SSN-774', 'SSBN-73', 'SSK-21', 'MERCH-9', 'BIO-POD', 'TRAWL-4', 'ESCORT2', 'UNK-SUB'];
           const contacts = sim.liveFlights.length ? sim.liveFlights : [];
+          if (!contacts.length) {
+            rackCtx.font = 'bold 11px "Courier New", monospace';
+            rackCtx.fillStyle = '#5ce8ff';
+            rackCtx.textAlign = 'center';
+            rackCtx.fillText('NO CONTACTS', sc.cx, sc.cy + Math.round(clipR * 0.62));
+            rackCtx.textAlign = 'left';
+          }
           contacts.forEach((f, idx) => {
             const dist = clipR * (0.22 + (f.distRatio || 0.4) * 0.68);
             const bx = sc.cx + Math.cos(f.angleRad || 0) * dist;
@@ -5063,8 +5165,8 @@
         });
       }
 
-      const diagRefreshState = { radar: '', airspace: '', orbit: '', solar: '', seismic: '', nws: '', swpc: '', chrono: '', launch: '' };
-      const diagLastRefreshAt = { radar: 0, airspace: 0, orbit: 0, solar: 0, seismic: 0, nws: 0, swpc: 0, chrono: 0, launch: 0 };
+      const diagRefreshState = { radar: '', airspace: '', orbit: '', solar: '', seismic: '', nws: '', swpc: '', chrono: '', launch: '', buoy: '' };
+      const diagLastRefreshAt = { radar: 0, airspace: 0, orbit: 0, solar: 0, seismic: 0, nws: 0, swpc: 0, chrono: 0, launch: 0, buoy: 0 };
       function formatPollAgo(tsMs) {
         if (!tsMs) return 'NEVER';
         const sec = Math.max(0, Math.round((Date.now() - tsMs) / 1000));
@@ -5100,6 +5202,12 @@
         if (swEl) swEl.innerHTML = `<div class="diag-head"><span>SWPC WIND/X</span>${headRight('swpc', liveSwpcWind.status, 'swpc')}</div><div>SPD: ${Number.isFinite(liveSwpcWind.speedKmS) ? Math.round(liveSwpcWind.speedKmS) + ' km/s' : '--'}</div><div>BZ: ${Number.isFinite(liveSwpcWind.bzNt) ? liveSwpcWind.bzNt.toFixed(1) + ' nT' : '--'}</div><div>AGE: ${formatAgeMin(liveSwpcWind.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.swpc)}</div>`;
         if (chEl) chEl.innerHTML = `<div class="diag-head"><span>TIME / SYNC</span>${headRight('chrono', liveChrono.status, 'chrono')}</div><div>OFFSET: ${Number.isFinite(liveChrono.offsetMs) ? liveChrono.offsetMs + 'ms' : '--'}</div><div>UTC: ${liveChrono.utcIso || '--'}</div><div>AGE: ${formatAgeMin(liveChrono.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.chrono)}</div>`;
         if (llEl) llEl.innerHTML = `<div class="diag-head"><span>LAUNCH / LL2</span>${headRight('launch', liveLaunch.status, 'launch')}</div><div>${liveLaunch.name || '--'}</div><div>${liveLaunch.pad || '--'}</div><div>AGE: ${formatAgeMin(liveLaunch.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.launch)}</div>`;
+        const buEl = document.getElementById('diag-buoy');
+        if (buEl) {
+          const wv = Number.isFinite(liveBuoy.wvhtM) ? liveBuoy.wvhtM.toFixed(1) + 'm' : '--';
+          const pr = Number.isFinite(liveBuoy.presHpa) ? Math.round(liveBuoy.presHpa) + 'hPa' : '--';
+          buEl.innerHTML = `<div class="diag-head"><span>NDBC BUOY</span>${headRight('buoy', liveBuoy.status, 'buoy')}</div><div>${liveBuoy.stationId ? liveBuoy.stationId + ' · ' + liveBuoy.name : '--'}${liveBuoy.distKm !== null ? ' (' + liveBuoy.distKm + 'km)' : ''}</div><div>WVHT: ${wv} · PRES: ${pr}</div><div>AGE: ${formatAgeMin(liveBuoy.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.buoy)}</div>`;
+        }
       }
       async function refreshSingleDiagFeed(feed) {
         const map = {
@@ -5111,7 +5219,8 @@
           nws: [() => pollLiveNwsAlerts(true), () => `DONE · ${liveNwsAlerts.status}`],
           swpc: [() => pollLiveSwpcWind(true), () => `DONE · ${liveSwpcWind.status}`],
           chrono: [() => pollLiveChrono(true), () => `DONE · ${liveChrono.status}`],
-          launch: [() => pollLiveLaunch(true), () => `DONE · ${liveLaunch.status}`]
+          launch: [() => pollLiveLaunch(true), () => `DONE · ${liveLaunch.status}`],
+          buoy: [() => pollLiveBuoy(true), () => `DONE · ${liveBuoy.status}`]
         };
         const entry = map[feed];
         if (!entry) return;
@@ -5141,7 +5250,8 @@
           pollLiveNwsAlerts(true).then(() => { diagLastRefreshAt.nws = Date.now(); diagRefreshState.nws = `DONE · ${liveNwsAlerts.status}`; }),
           pollLiveSwpcWind(true).then(() => { diagLastRefreshAt.swpc = Date.now(); diagRefreshState.swpc = `DONE · ${liveSwpcWind.status}`; }),
           pollLiveChrono(true).then(() => { diagLastRefreshAt.chrono = Date.now(); diagRefreshState.chrono = `DONE · ${liveChrono.status}`; }),
-          pollLiveLaunch(true).then(() => { diagLastRefreshAt.launch = Date.now(); diagRefreshState.launch = `DONE · ${liveLaunch.status}`; })
+          pollLiveLaunch(true).then(() => { diagLastRefreshAt.launch = Date.now(); diagRefreshState.launch = `DONE · ${liveLaunch.status}`; }),
+          pollLiveBuoy(true).then(() => { diagLastRefreshAt.buoy = Date.now(); diagRefreshState.buoy = `DONE · ${liveBuoy.status}`; })
         ]);
         renderLiveFeedDiagnostics();
       });
