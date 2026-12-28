@@ -237,7 +237,7 @@
     #game-rows { display: flex; flex-direction: column; gap: 8px; }
     .game-row {
       display: grid;
-      grid-template-columns: 155px 74px 1fr 112px 54px 32px;
+      grid-template-columns: 145px 68px 72px 1fr 104px 48px 30px;
       gap: 7px;
       align-items: center;
       background: rgba(18, 27, 35, 0.75);
@@ -314,6 +314,38 @@
     }
     .remove-row-btn:hover { background: rgba(255, 68, 51, 0.32); color: #ffffff; }
 
+    .diag-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .diag-card {
+      background: rgba(10, 18, 24, 0.78);
+      border: 1px solid rgba(92, 232, 255, 0.28);
+      border-radius: 5px;
+      padding: 8px 10px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: #c8f6ff;
+    }
+    .diag-card .diag-head {
+      font-weight: 700;
+      color: var(--phosphor-amber);
+      margin-bottom: 3px;
+      letter-spacing: 0.05em;
+    }
+    .scene-ctrl-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: rgba(18, 27, 35, 0.55);
+      border: 1px solid rgba(77, 255, 94, 0.2);
+      border-radius: 5px;
+      padding: 7px 10px;
+      font-size: 11px;
+      color: #d8ffe0;
+    }
     .settings-status { min-height: 16px; font-size: 11px; color: var(--phosphor-green); }
     .settings-footer {
       display: flex;
@@ -401,6 +433,31 @@
         </label>
 
         <div class="section-bar">
+          <span class="section-label">LIVE FEED DIAGNOSTICS</span>
+          <button type="button" class="add-btn" id="btn-refresh-diags">REFRESH</button>
+        </div>
+        <div class="diag-grid" id="live-feed-diags">
+          <div class="diag-card" id="diag-radar"><div class="diag-head">RAINVIEWER</div><div>--</div></div>
+          <div class="diag-card" id="diag-airspace"><div class="diag-head">AIRSPACE</div><div>--</div></div>
+          <div class="diag-card" id="diag-orbit"><div class="diag-head">ORBIT / ISS</div><div>--</div></div>
+        </div>
+
+        <div class="section-bar">
+          <span class="section-label">SCENE CONTROLS &amp; DWELL TUNING</span>
+        </div>
+        <div class="scene-ctrl-row">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="cfg-hold-scene" style="accent-color:#4dff5e;width:14px;height:14px;" />
+            <span>HOLD CURRENT SCENE</span>
+          </label>
+          <button type="button" class="add-btn" id="btn-skip-scene">SKIP / NEXT SCENE</button>
+          <label style="display:flex;align-items:center;gap:6px;margin-left:auto;">
+            <span>DWELL (S):</span>
+            <input type="number" id="cfg-dwell-sec" class="game-name-input" style="width:72px;padding:4px 6px;" min="10" max="900" placeholder="AUTO" />
+          </label>
+        </div>
+
+        <div class="section-bar">
           <span class="section-label">LAUNCH SCENE OR ANOMALY (INSTANT)</span>
         </div>
         <div class="game-row single-col">
@@ -459,6 +516,8 @@
           <button class="hud-btn" id="btn-toggle-cal-from-settings">CALIBRATION HANDLES</button>
         </div>
         <div class="footer-group">
+          <label class="hud-btn" for="cfg-import-json-input" style="cursor:pointer;">IMPORT JSON</label>
+          <input type="file" id="cfg-import-json-input" accept="application/json,.json" style="display:none;" />
           <button class="hud-btn" id="btn-copy-games-json">COPY JSON</button>
           <button class="hud-btn" id="btn-download-games-json">DOWNLOAD JSON</button>
           <button class="hud-btn active" id="btn-save-games-json">APPLY &amp; SAVE</button>
@@ -471,7 +530,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.80';
+      const APP_VERSION = 'v1.81';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -658,11 +717,15 @@
 
       function normalizeGameConfigs(rawGames) {
         if (Array.isArray(rawGames) && rawGames.length) {
-          return rawGames.map((i) => ({
-            name: String(i.name || '').trim() || 'GAME',
-            type: i.type === 'mp4' ? 'mp4' : 'png',
-            url: String(i.url || '').trim()
-          }));
+          return rawGames.map((i) => {
+            const rawUrl = String(i.url || '').trim();
+            return {
+              name: String(i.name || '').trim() || 'GAME',
+              type: i.type === 'mp4' ? 'mp4' : 'png',
+              url: /^blob:/i.test(rawUrl) ? '' : rawUrl,
+              fit: i.fit === 'fit' ? 'fit' : 'fill'
+            };
+          });
         }
         return structuredClone(DEFAULT_GAME_CONFIGS);
       }
@@ -1434,9 +1497,9 @@
         if (type === 'png') {
           const startSrc = noGameFallback ? C64_NO_GAME_PNG : (pngChain[0] || repoPng);
           const entry = ensurePngLoaded(startSrc, noGameFallback ? [] : pngChain.slice(1));
-          return { id: filename, filename, loadName: cleanName.toUpperCase(), kind: 'png', imgFile: startSrc, pngFallbackEntry: entry, videoFile: null, pngFallbackChain: pngChain, videoFailed: false, noGameFallback };
+          return { id: filename, filename, loadName: cleanName.toUpperCase(), kind: 'png', fit: cfg.fit === 'fit' ? 'fit' : 'fill', imgFile: startSrc, pngFallbackEntry: entry, videoFile: null, pngFallbackChain: pngChain, videoFailed: false, noGameFallback };
         }
-        return { id: filename, filename, loadName: cleanName.toUpperCase(), kind: 'mp4', imgFile: pngChain[0] || repoPng, pngFallbackEntry: null, videoFile: sessionSrc || customUrl || `${C64_GAMES_DIR}${filename}`, pngFallbackChain: pngChain, videoFailed: false, noGameFallback: false };
+        return { id: filename, filename, loadName: cleanName.toUpperCase(), kind: 'mp4', fit: cfg.fit === 'fit' ? 'fit' : 'fill', imgFile: pngChain[0] || repoPng, pngFallbackEntry: null, videoFile: sessionSrc || customUrl || `${C64_GAMES_DIR}${filename}`, pngFallbackChain: pngChain, videoFailed: false, noGameFallback: false };
       }
 
       function startC64Video(srcUrl, shouldLoop) {
@@ -1520,6 +1583,11 @@
         c64State: null,
         vuLevelL: 0.28,
         vuLevelR: 0.34,
+        holdScene: false,
+        dwellOverrideSec: 0,
+        scrollOffsetPx: 0,
+        lastAirError: '',
+        lastOrbitError: '',
         ledStates: { UPLINK: true, SYS_CHK: true, DATA_LINK: true, BUFFER: false, INTRUSION: false, CARRIER: true, POWER: true }
       };
 
@@ -1716,6 +1784,7 @@
       function pushLog(text, color = '#4dff5e', tag = 'SYS') {
         sim.logLines.push({ ts: nowStamp(), tag, text, color });
         if (sim.logLines.length > 44) sim.logLines.shift();
+        if (sim.logLines.length > 18) sim.scrollOffsetPx = Math.min(27, (sim.scrollOffsetPx || 0) + 27);
       }
       function pushWxLog(text, color = '#5ce8ff', tag = 'WX') {
         sim.wxLogLines.push({ ts: nowStamp(), tag, text, color });
@@ -3472,7 +3541,9 @@
             return;
           }
         }
-        if (sim.collapsePhase === 'NONE' && !sim.coldBootQueue && now - sim.modeStartedAt >= sim.modeDurationMs && !sim.typingState && !sim.c64State) {
+        if (sim.scrollOffsetPx > 0.2) sim.scrollOffsetPx = Math.max(0, sim.scrollOffsetPx - dtSec * 150);
+        const effDwellMs = sim.dwellOverrideSec >= 10 ? sim.dwellOverrideSec * 1000 : sim.modeDurationMs;
+        if (!sim.holdScene && sim.collapsePhase === 'NONE' && !sim.coldBootQueue && now - sim.modeStartedAt >= effDwellMs && !sim.typingState && !sim.c64State) {
           if (sim.mode === 'AEGIS_84') {
             const pool = ['NWS_BUCKHALL', 'AIRSPACE_RADAR', 'MATRIX_RAIN', 'ANOMALY', 'WOPR_DIALOUT', 'C64_BASIC', 'RETRO_OS', 'GRID_PWR', ...NEW_SCENES];
             setMode(pool[Math.floor(Math.random() * pool.length)], { silent: true });
@@ -3795,7 +3866,8 @@
           crtCtx.beginPath();
           crtCtx.rect(ts.x, ts.y + 38, safeW, Math.max(20, ts.h - 38));
           crtCtx.clip();
-          visibleRows.forEach((r, idx) => { crtCtx.fillStyle = r.color; crtCtx.fillText(r.text, ts.x, startY + idx * lineH); });
+          const glideY = sim.scrollOffsetPx || 0;
+          visibleRows.forEach((r, idx) => { crtCtx.fillStyle = r.color; crtCtx.fillText(r.text, ts.x, startY + idx * lineH + glideY); });
           crtCtx.restore();
           if (sim.mode === 'GRID_PWR' && sim.amberRain && sim.collapsePhase === 'NONE' && !sim.powerOff && sim.drainProgress >= 0.65) {
             renderAmberRainOverlay(crtCtx, sim.amberRain, ts, sim.drainProgress);
@@ -3888,23 +3960,35 @@
         buildCrtEnvelopePath(ctx, cal.crtQuad, cal.crtArcs, 2);
         ctx.clip();
         const b = r43.bounds;
+        const bw = Math.max(1, b.maxX - b.minX), bh = Math.max(1, b.maxY - b.minY);
+        const drawMediaFit = (media, nw, nh, bg) => {
+          ctx.fillStyle = bg;
+          ctx.fillRect(b.minX, b.minY, bw, bh);
+          if (c64.game.fit === 'fit' && nw > 0 && nh > 0) {
+            const sc = Math.min(bw / nw, bh / nh);
+            const dw = Math.round(nw * sc), dh = Math.round(nh * sc);
+            ctx.drawImage(media, Math.round(b.minX + (bw - dw) * 0.5), Math.round(b.minY + (bh - dh) * 0.5), dw, dh);
+          } else {
+            ctx.drawImage(media, b.minX, b.minY, bw, bh);
+          }
+        };
         if (c64.phase === 'LOADING') {
           if (c64ActiveVideoEl && c64VideoReady) {
-            ctx.drawImage(c64ActiveVideoEl, b.minX, b.minY, Math.max(1, b.maxX - b.minX), Math.max(1, b.maxY - b.minY));
+            drawMediaFit(c64ActiveVideoEl, c64ActiveVideoEl.videoWidth, c64ActiveVideoEl.videoHeight, '#18134c');
           } else {
             ctx.fillStyle = '#18134c';
-            ctx.fillRect(b.minX, b.minY, Math.max(1, b.maxX - b.minX), Math.max(1, b.maxY - b.minY));
+            ctx.fillRect(b.minX, b.minY, bw, bh);
           }
           ctx.restore();
           return;
         }
         if (imgEntry && imgEntry.loaded) {
-          ctx.drawImage(imgEntry.img, b.minX, b.minY, Math.max(1, b.maxX - b.minX), Math.max(1, b.maxY - b.minY));
+          drawMediaFit(imgEntry.img, imgEntry.img.naturalWidth, imgEntry.img.naturalHeight, '#000000');
           ctx.restore();
           return;
         }
         if (noGameEntry && noGameEntry.loaded) {
-          ctx.drawImage(noGameEntry.img, b.minX, b.minY, Math.max(1, b.maxX - b.minX), Math.max(1, b.maxY - b.minY));
+          drawMediaFit(noGameEntry.img, noGameEntry.img.naturalWidth, noGameEntry.img.naturalHeight, '#000000');
         }
         ctx.restore();
       }
@@ -4613,12 +4697,58 @@
           const pill = document.createElement('span'); pill.className = `status-pill ${cached ? cached.cls : ''}`; pill.textContent = cached ? cached.text : 'PROBING...'; draftVerifyPills.push(pill);
           const nameInput = document.createElement('input'); nameInput.className = 'game-name-input'; nameInput.value = entry.name; nameInput.addEventListener('input', (e) => { draftGames[idx].name = e.target.value; });
           const typeSelect = document.createElement('select'); typeSelect.className = 'game-type-select'; ['png', 'mp4'].forEach((t) => { const o = document.createElement('option'); o.value = t; o.textContent = t.toUpperCase(); if (entry.type === t) o.selected = true; typeSelect.appendChild(o); }); typeSelect.addEventListener('change', (e) => { draftGames[idx].type = e.target.value; });
+          const fitSelect = document.createElement('select'); fitSelect.className = 'game-type-select'; [['fill', 'FILL'], ['fit', 'FIT']].forEach(([val, lbl]) => { const o = document.createElement('option'); o.value = val; o.textContent = lbl; if ((entry.fit || 'fill') === val) o.selected = true; fitSelect.appendChild(o); }); fitSelect.addEventListener('change', (e) => { draftGames[idx].fit = e.target.value; });
           const urlInput = document.createElement('input'); urlInput.className = 'game-name-input'; urlInput.value = entry.url || ''; urlInput.placeholder = 'Optional URL'; urlInput.addEventListener('input', (e) => { draftGames[idx].url = e.target.value; });
           const runBtn = document.createElement('button'); runBtn.type = 'button'; runBtn.className = 'run-row-btn'; runBtn.textContent = 'RUN'; runBtn.addEventListener('click', () => { gameConfigs = structuredClone(draftGames); saveTerminalState(); closeSettingsModal(); setMode('C64_BASIC', { silent: true, directGameConfig: draftGames[idx] }); });
           const rmBtn = document.createElement('button'); rmBtn.type = 'button'; rmBtn.className = 'remove-row-btn'; rmBtn.textContent = '✕'; rmBtn.addEventListener('click', () => { draftGames.splice(idx, 1); renderGameRows(); });
-          row.append(nameInput, typeSelect, urlInput, pill, runBtn, rmBtn); gameRowsEl.appendChild(row);
+          row.append(nameInput, typeSelect, fitSelect, urlInput, pill, runBtn, rmBtn); gameRowsEl.appendChild(row);
         });
       }
+
+      function renderLiveFeedDiagnostics() {
+        const rEl = document.getElementById('diag-radar');
+        const aEl = document.getElementById('diag-airspace');
+        const oEl = document.getElementById('diag-orbit');
+        if (rEl) rEl.innerHTML = `<div class="diag-head">RAINVIEWER</div><div>STATUS: ${liveRadar.status}</div><div>FRAMES: ${liveRadar.frames.length} · ${liveRadar.sourceMode}</div><div>AGE: ${formatAgeMin(liveRadar.fetchedAt)}</div>`;
+        if (aEl) aEl.innerHTML = `<div class="diag-head">AIRSPACE</div><div>MODE: ${getAirspaceModeLabel()}</div><div>TRACKS: ${sim.liveFlights.length}</div><div>CACHE: ${formatAgeMin(sim.flightCacheUpdatedAt)}</div>`;
+        if (oEl) oEl.innerHTML = `<div class="diag-head">ORBIT / ISS</div><div>STATUS: ${liveOrbit.status}</div><div>TRACKS: ${liveOrbit.tracks.size}</div><div>AGE: ${formatAgeMin(liveOrbit.fetchedAt)}</div>`;
+      }
+      document.getElementById('btn-refresh-diags')?.addEventListener('click', () => {
+        pollLiveRadarTiles(true); pollOverheadAirspace(true); pollLiveOrbitTelemetry(true);
+        setTimeout(renderLiveFeedDiagnostics, 600);
+      });
+      document.getElementById('cfg-hold-scene')?.addEventListener('change', (e) => { sim.holdScene = !!e.target.checked; });
+      document.getElementById('cfg-dwell-sec')?.addEventListener('change', (e) => {
+        const v = Number(e.target.value);
+        sim.dwellOverrideSec = Number.isFinite(v) && v >= 10 ? Math.min(900, Math.round(v)) : 0;
+      });
+      document.getElementById('btn-skip-scene')?.addEventListener('click', () => {
+        const pool = ['AEGIS_84', 'NWS_BUCKHALL', 'AIRSPACE_RADAR', 'MATRIX_RAIN', 'ANOMALY', 'WOPR_DIALOUT', 'C64_BASIC', 'RETRO_OS', 'GRID_PWR', ...NEW_SCENES];
+        const next = pool[(pool.indexOf(sim.mode) + 1) % pool.length];
+        closeSettingsModal();
+        setMode(next);
+      });
+      document.getElementById('cfg-import-json-input')?.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result || '{}'));
+            if (parsed.calibration) cal = normalizeCalibration(parsed.calibration);
+            if (parsed.location) locationConfig = normalizeLocationConfig(parsed.location);
+            if (parsed.c64Games) { gameConfigs = normalizeGameConfigs(parsed.c64Games); draftGames = structuredClone(gameConfigs); }
+            saveTerminalState();
+            renderGameRows();
+            renderLiveFeedDiagnostics();
+            settingsStatusEl.textContent = 'Imported config JSON and saved.';
+          } catch (_) {
+            settingsStatusEl.textContent = 'Invalid JSON file.';
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
 
       function openSettingsModal() {
         const openSeq = ++settingsOpenSeq;
@@ -4633,6 +4763,9 @@
         syncOpenSkySettingsUi();
         renderGameRows();
         settingsBackdropEl.classList.add('open');
+        const holdEl = document.getElementById('cfg-hold-scene'); if (holdEl) holdEl.checked = !!sim.holdScene;
+        const dwellEl = document.getElementById('cfg-dwell-sec'); if (dwellEl) dwellEl.value = sim.dwellOverrideSec >= 10 ? String(sim.dwellOverrideSec) : '';
+        renderLiveFeedDiagnostics();
         verifyZipPreview(zipCodeEl.value, openSeq);
         verifyDraftGames(openSeq);
       }
