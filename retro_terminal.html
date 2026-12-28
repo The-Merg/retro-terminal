@@ -471,7 +471,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.74';
+      const APP_VERSION = 'v1.75';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -537,7 +537,7 @@
         },
         crtArcs: { top: 27, bottom: 31, left: 30, right: 28 },
         textSafe: { x: 210, y: 216, w: 842, h: 645 },
-        mediaBox: { insetX: 14, insetY: 14 },
+        mediaBox: { insetX: 0, insetY: 0 },
         c64Text: {
           xRatio: 0.09040793825799338,
           yRatio: 0.2923728813559322,
@@ -1073,14 +1073,7 @@
       function drawContainedMedia(ctx, source, srcW, srcH, box, bgFill = '#000000') {
         ctx.fillStyle = bgFill;
         ctx.fillRect(box.r43.x, box.r43.y, box.r43.w, box.r43.h);
-        const nw = Number(srcW) || 0, nh = Number(srcH) || 0;
-        if (!nw || !nh) { ctx.drawImage(source, box.x, box.y, box.w, box.h); return; }
-        const scale = Math.min(box.w / nw, box.h / nh);
-        const dw = Math.max(1, Math.round(nw * scale));
-        const dh = Math.max(1, Math.round(nh * scale));
-        const dx = Math.round(box.x + (box.w - dw) * 0.5);
-        const dy = Math.round(box.y + (box.h - dh) * 0.5);
-        ctx.drawImage(source, dx, dy, dw, dh);
+        ctx.drawImage(source, box.x, box.y, box.w, box.h);
       }
       function getC64TextAnchor(r43 = compute4by3RectInsideCrt()) {
         const cfg = cal.c64Text || DEFAULT_CALIBRATION.c64Text;
