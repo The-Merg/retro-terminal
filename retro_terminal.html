@@ -526,11 +526,6 @@
           <button type="button" class="remove-row-btn" id="btn-opensky-disconnect" style="width: auto; padding: 0 12px;">DISCONNECT</button>
         </div>
 
-        <label class="toggle-row" for="cfg-airspace-sim">
-          <input type="checkbox" id="cfg-airspace-sim" />
-          <span>AIRSPACE SIMULATION MODE (USE SYNTHETIC TRACKS IF NO LIVE FEED)</span>
-        </label>
-
         <div class="section-bar">
           <span class="section-label">LIVE FEED DIAGNOSTICS</span>
           <button type="button" class="add-btn" id="btn-refresh-diags">REFRESH</button>
@@ -595,7 +590,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.95';
+      const APP_VERSION = 'v1.99';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -1651,6 +1646,7 @@
         holdScene: false,
         scrollOffsetPx: 0,
         lastAirError: '',
+        lastAirDetail: '',
         lastOrbitError: '',
         ledStates: { UPLINK: true, SYS_CHK: true, DATA_LINK: true, BUFFER: false, INTRUSION: false, CARRIER: true, POWER: true }
       };
@@ -2451,9 +2447,7 @@
 
       function getAirspaceModeLabel() {
         if (sim.flightSource === 'LIVE') return 'LIVE';
-        if (sim.flightSource === 'CACHED') return `CACHED ${formatAgeMin(sim.flightCacheUpdatedAt)}`;
         if (sim.flightSource === 'EMPTY') return 'NO TRAFFIC';
-        if (sim.flightSource === 'SIM' && locationConfig.simulateAirspace) return 'SIM';
         return 'OFFLINE';
       }
 
@@ -2471,50 +2465,30 @@
       let lastAirFallbackLogAt = 0;
       let lastEmptyAirLogAt = 0;
       let airspaceBackoffUntil = 0;
+      let lastAirspacePingLogAt = 0;
       async function pollOverheadAirspace(force = false) {
         const nowMs = Date.now();
+        sim.lastAirPingAt = nowMs;
         if (!Number.isFinite(locationConfig.lat) || !Number.isFinite(locationConfig.lon)) {
-          if (locationConfig.simulateAirspace) {
-            sim.liveFlights = generateFallbackFlights();
-            sim.flightSource = 'SIM';
-          } else {
-            sim.liveFlights = [];
-            sim.flightSource = 'OFFLINE';
-          }
+          sim.liveFlights = [];
+          sim.flightSource = 'OFFLINE';
+          sim.lastAirError = 'NO LOC';
+          sim.lastAirDetail = '';
           syncTelemetryStatusLog('POLL');
           return;
         }
 
         if (!force && nowMs < airspaceBackoffUntil) return;
 
-        if (!force && !sim.flightCacheUpdatedAt) {
-          const fresh = loadFreshFlightCache();
-          if (fresh && fresh.source !== 'SIM') {
-            sim.liveFlights = fresh.flights.map((f) => ({ ...f, trail: [], lastSweepHitAt: 0 }));
-            sim.flightSource = fresh.source || 'CACHED';
-            sim.flightCacheUpdatedAt = fresh.ts;
-            syncTelemetryStatusLog('POLL');
-            return;
-          }
-        }
-
         const workerUrl = (openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl)
           ? String(openSkyConfig.workerUrl).trim().replace(/\/+$/, '')
           : '';
 
         if (!workerUrl) {
-          const cached = loadFreshFlightCache(15 * 60 * 1000);
-          if (cached && cached.flights.length && cached.source !== 'SIM') {
-            sim.liveFlights = cached.flights.map((f) => ({ ...f, trail: [], lastSweepHitAt: 0 }));
-            sim.flightSource = 'CACHED';
-            sim.flightCacheUpdatedAt = cached.ts;
-          } else if (locationConfig.simulateAirspace) {
-            sim.liveFlights = generateFallbackFlights();
-            sim.flightSource = 'SIM';
-          } else {
-            sim.liveFlights = [];
-            sim.flightSource = 'OFFLINE';
-          }
+          sim.liveFlights = [];
+          sim.flightSource = 'OFFLINE';
+          sim.lastAirError = 'NO PROXY';
+          sim.lastAirDetail = '';
           syncTelemetryStatusLog('POLL');
           return;
         }
@@ -2528,37 +2502,47 @@
 
         try {
           const res = await fetch(proxyUrl, { cache: 'no-store', headers: reqHeaders });
-          if (res.status === 429) throw new Error('worker-429');
-          if (!res.ok) throw new Error(`worker-${res.status}`);
-          const data = await res.json();
-          const normalized = normalizeOpenSkyStates(data.states);
+          const data = await res.json().catch(() => null);
+          if (!res.ok || (data && data.error)) {
+            const e = new Error(res.status === 429 ? 'worker-429' : `worker-${res.status}`);
+            if (data && typeof data === 'object') e.proxyPayload = data;
+            throw e;
+          }
+          const normalized = normalizeOpenSkyStates(data && data.states);
+          sim.lastAirError = '';
+          sim.lastAirDetail = '';
           airspaceBackoffUntil = 0;
           sim.flightCacheUpdatedAt = Date.now();
           if (normalized.length) {
             sim.liveFlights = normalized;
             sim.flightSource = 'LIVE';
-            saveFlightCache(sim.liveFlights, 'LIVE');
           } else {
             sim.liveFlights = [];
             sim.flightSource = 'EMPTY';
-            saveFlightCache([], 'EMPTY');
+          }
+          if (sim.mode === 'AIRSPACE_RADAR' && !sim.liveFlights.length && nowMs - lastAirspacePingLogAt >= 14000) {
+            lastAirspacePingLogAt = nowMs;
+            pushLog('PING OK // NO TRAFFIC IN SECTOR', '#5ce8ff', 'AIR');
           }
           syncTelemetryStatusLog('POLL');
           return;
-        } catch (_) {}
+        } catch (err) {
+          if (err && typeof err === 'object' && err.proxyPayload) {
+            const p = err.proxyPayload;
+            sim.lastAirError = 'UPSTREAM ERR';
+            sim.lastAirDetail = [p.tokenStatus, p.osStatus, p.adsbStatus && `adsb:${p.adsbStatus}`, p.airplanesStatus && `ap:${p.airplanesStatus}`].filter(Boolean).join(' ');
+          } else {
+            sim.lastAirError = (err && err.message) ? String(err.message).slice(0, 24) : 'FETCH ERR';
+            sim.lastAirDetail = '';
+          }
+        }
 
-        airspaceBackoffUntil = Date.now() + 2 * 60 * 1000;
-        const cached = loadFreshFlightCache(15 * 60 * 1000);
-        if (cached && cached.flights.length && cached.source !== 'SIM') {
-          sim.liveFlights = cached.flights.map((f) => ({ ...f, trail: [], lastSweepHitAt: 0 }));
-          sim.flightSource = 'CACHED';
-          sim.flightCacheUpdatedAt = cached.ts;
-        } else if (locationConfig.simulateAirspace) {
-          sim.liveFlights = generateFallbackFlights();
-          sim.flightSource = 'SIM';
-        } else {
-          sim.liveFlights = [];
-          sim.flightSource = 'OFFLINE';
+        airspaceBackoffUntil = Date.now() + 20 * 1000;
+        sim.liveFlights = [];
+        sim.flightSource = 'OFFLINE';
+        if (sim.mode === 'AIRSPACE_RADAR' && nowMs - lastAirspacePingLogAt >= 14000) {
+          lastAirspacePingLogAt = nowMs;
+          pushLog(`PING FAIL // SYSTEM OFFLINE (${sim.lastAirError || 'ERR'})`, '#ff5544', 'AIR');
         }
         syncTelemetryStatusLog('POLL');
       }
@@ -2598,7 +2582,16 @@
         setTimeout(() => { if (!document.hidden) pollOverheadAirspace(false); }, 1200);
       });
       setInterval(() => { if (!document.hidden) pollWeatherForActiveLocation(); }, 10 * 60 * 1000);
-      setInterval(() => { if (!document.hidden) pollOverheadAirspace(false); }, 45 * 1000);
+      setInterval(() => {
+        if (document.hidden) return;
+        const fastAirPing = sim.mode === 'AIRSPACE_RADAR' && sim.liveFlights.length === 0;
+        if (fastAirPing || !sim.lastAirPingAt || (Date.now() - sim.lastAirPingAt >= 40000)) {
+          pollOverheadAirspace(fastAirPing);
+        }
+        if (sim.mode === 'SUB_SONAR' && (!liveBuoy.lastPingAt || (Date.now() - liveBuoy.lastPingAt >= 20000))) {
+          pollLiveBuoy(liveBuoy.status !== 'LIVE');
+        }
+      }, 20 * 1000);
 
       const WX_SCENARIOS = ['SQUALL LINE APPROACH // DOPPLER VOLUME SWEEP', 'CONVECTIVE CELL CLUSTER // LOCAL SECTOR', 'GUST FRONT PASSAGE // WIND SHEAR ADVISORY', 'RAPID BAROMETRIC DIP // LOW PRESSURE TROUGH', 'WARM SECTOR RAIN BAND // MODERATE dBZ RETURNS', 'ISOLATED THUNDERSTORM CORE // LIGHTNING WATCH', 'POST-FRONTAL GUSTS // CLEARING LINE', 'COASTAL MOISTURE SURGE // LOW CEILING ECHOES'];
       const WX_WRAP_LINES = ['VOLUME SCAN COMPLETE // RADAR ARCHIVED — RESUMING AEGIS-84', 'SWEEP CYCLE FINISHED // LOCAL ECHO BUFFER COMMITTED', 'GUST FRONT WATCH CLOSED // BAROMETRIC TREND LOGGED', 'PRECIPITATION TRACK ARCHIVED // DOPPLER GAIN NOMINAL'];
@@ -3015,12 +3008,14 @@
         }
       }
 
+      let lastBuoyPingLogAt = 0;
       async function pollLiveBuoy(force = false) {
         const now = Date.now();
         const { buoy, distKm } = findNearestCoastalBuoy();
         liveBuoy.stationId = buoy.id;
         liveBuoy.name = buoy.name;
         liveBuoy.distKm = distKm;
+        liveBuoy.lastPingAt = now;
         if (!force && liveBuoy.status === 'LIVE' && now - liveBuoy.fetchedAt < 10 * 60 * 1000) return;
         const directUrl = `https://www.ndbc.noaa.gov/data/realtime2/${encodeURIComponent(buoy.id)}.txt`;
         const workerBase = (openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl)
@@ -3045,11 +3040,22 @@
             liveBuoy.status = 'LIVE';
             liveBuoy.fetchedAt = now;
             liveBuoy.error = '';
+            if (sim.mode === 'SUB_SONAR' && now - lastBuoyPingLogAt >= 18000) {
+              lastBuoyPingLogAt = now;
+              const wv = Number.isFinite(liveBuoy.wvhtM) ? `${liveBuoy.wvhtM.toFixed(1)}m` : '--';
+              const dp = Number.isFinite(liveBuoy.dpdSec) ? `${Math.round(liveBuoy.dpdSec)}s` : '--';
+              const pr = Number.isFinite(liveBuoy.presHpa) ? `${Math.round(liveBuoy.presHpa)}hPa` : '--';
+              pushLog(`BUOY PING OK // ${liveBuoy.stationId} (${liveBuoy.source}): WVHT ${wv} DPD ${dp} PRES ${pr}`, '#5ce8ff', 'BUOY');
+            }
             return;
           } catch (_) {}
         }
         liveBuoy.status = liveBuoy.fetchedAt ? 'CACHED' : 'ERR';
         liveBuoy.error = workerBase ? 'CORS/PROXY' : 'CORS BLOCK';
+        if (sim.mode === 'SUB_SONAR' && now - lastBuoyPingLogAt >= 18000) {
+          lastBuoyPingLogAt = now;
+          pushLog(`BUOY PING FAIL // ${liveBuoy.stationId} ${liveBuoy.status} (${liveBuoy.error || 'ERR'})`, '#ff5544', 'BUOY');
+        }
       }
 
       setTimeout(() => { if (!document.hidden) { pollLiveSwpcWind(false); pollLiveChrono(false); pollLiveLaunch(false); pollLiveBuoy(false); } }, 2400);
@@ -3563,9 +3569,9 @@
           if (!sim.liveFlights.length) {
             pushLog(
               sim.flightSource === 'OFFLINE'
-                ? 'WORKER UNAVAILABLE // NO LIVE FEED'
-                : 'NO FLIGHTS LOCATED IN SECTOR // RADAR SWEEPING',
-              '#5ce8ff',
+                ? `SYSTEM OFFLINE // ${sim.lastAirError || 'NO LIVE FEED'} (PINGING ~20s)`
+                : 'NO TRAFFIC IN SECTOR // RADAR SWEEPING (PINGING ~20s)',
+              sim.flightSource === 'OFFLINE' ? '#ff5544' : '#5ce8ff',
               'AIR'
             );
           } else {
@@ -3622,29 +3628,33 @@
           sim.activeStory = { title: 'SUB SONAR // HYDROPHONE ARRAY', clockCode: pickSceneClockCode('SUB_SONAR', null) };
           const hasWorker = !!(openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl);
           pushLog(`SONAR ARRAY LINK: ${hasWorker ? 'ACTIVE (PROXY)' : 'STANDBY (LOCAL)'}`, '#ffbe3b', 'SONR');
-          pollLiveBuoy(false).then(() => {
+          pollLiveBuoy(true).then(() => {
             if (sim.mode === 'SUB_SONAR' && liveBuoy.stationId) {
               const wv = Number.isFinite(liveBuoy.wvhtM) ? `${liveBuoy.wvhtM.toFixed(1)}m` : '--';
               const dp = Number.isFinite(liveBuoy.dpdSec) ? `${Math.round(liveBuoy.dpdSec)}s` : '--';
               const pr = Number.isFinite(liveBuoy.presHpa) ? `${Math.round(liveBuoy.presHpa)}hPa` : '--';
-              pushLog(`BUOY ${liveBuoy.stationId} (${liveBuoy.name}, ${liveBuoy.distKm}KM) [${liveBuoy.status}]: WVHT ${wv} DPD ${dp} PRES ${pr}`, '#5ce8ff', 'BUOY');
+              const stCol = liveBuoy.status === 'LIVE' ? '#4dff5e' : (liveBuoy.status === 'CACHED' ? '#ffbe3b' : '#ff5544');
+              pushLog(`BUOY ${liveBuoy.stationId} (${liveBuoy.name}, ${liveBuoy.distKm}KM) [${liveBuoy.status}]: WVHT ${wv} DPD ${dp} PRES ${pr}`, stCol, 'BUOY');
             }
           });
           const feedLbl = getAirspaceModeLabel();
           pushLog(
             sim.liveFlights.length
               ? `SONAR CONTACT FEED: ${feedLbl} (${sim.liveFlights.length} TRACKS)`
-              : `SONAR CONTACT FEED: ${feedLbl} // NO CONTACTS DETECTED`,
+              : `SONAR CONTACT FEED: ${feedLbl} // NO LIVE CONTACTS (PINGING BUOY ~20s)`,
             sim.liveFlights.length ? '#ffbe3b' : '#5ce8ff',
             'SONR'
           );
-          const subLabels = ['SSN-774', 'SSBN-73', 'SSK-21', 'MERCH-9', 'BIO-POD', 'TRAWL-4', 'ESCORT2', 'UNK-SUB'];
-          sim.liveFlights.forEach((f, idx) => {
-            if (f.bogey) {
-              pushLog(`[BOGEY] ${subLabels[idx % subLabels.length]} // BEARING ${formatAzimuthDeg(f.hdg)}° // ALERT`, '#ff4433', 'SONR');
-            }
-          });
-          SONAR_CONTACTS.slice(0, 6).forEach((ln) => pushLog(ln, ln.includes('UNKNOWN') ? '#ff4433' : '#5ce8ff', 'SONR'));
+          if (sim.liveFlights.length) {
+            const subLabels = ['SSN-774', 'SSBN-73', 'SSK-21', 'MERCH-9', 'BIO-POD', 'TRAWL-4', 'ESCORT2', 'UNK-SUB'];
+            sim.liveFlights.forEach((f, idx) => {
+              if (f.bogey) {
+                pushLog(`[BOGEY] ${subLabels[idx % subLabels.length]} // BEARING ${formatAzimuthDeg(f.hdg)}° // ALERT`, '#ff4433', 'SONR');
+              }
+            });
+          } else {
+            pushLog('HYDROPHONE QUIET // NO LIVE CONTACTS', '#5ce8ff', 'SONR');
+          }
         } else if (newMode === 'RANGE_HOLD') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = 38000; sim.logLines = [];
           const startSec = 252 + Math.floor(Math.random() * 180);
@@ -3861,7 +3871,18 @@
           }
           else if (sim.mode === 'HAM_DX') pushLog(HAM_BEACONS[Math.floor(Math.random() * HAM_BEACONS.length)], '#5ce8ff', 'DX');
           else if (sim.mode === 'PACKET_NODE') pushLog(PACKET_FRAMES[Math.floor(Math.random() * PACKET_FRAMES.length)], '#4dff5e', 'AX25');
-          else if (sim.mode === 'SUB_SONAR') pushLog(SONAR_CONTACTS[Math.floor(Math.random() * SONAR_CONTACTS.length)], '#5ce8ff', 'SONR');
+          else if (sim.mode === 'SUB_SONAR') {
+            if (sim.liveFlights.length) {
+              pushLog(SONAR_CONTACTS[Math.floor(Math.random() * SONAR_CONTACTS.length)], '#5ce8ff', 'SONR');
+            } else if (liveBuoy.stationId && (liveBuoy.status === 'LIVE' || liveBuoy.status === 'CACHED')) {
+              const wv = Number.isFinite(liveBuoy.wvhtM) ? `${liveBuoy.wvhtM.toFixed(1)}m` : '--';
+              const dp = Number.isFinite(liveBuoy.dpdSec) ? `${Math.round(liveBuoy.dpdSec)}s` : '--';
+              const pr = Number.isFinite(liveBuoy.presHpa) ? `${Math.round(liveBuoy.presHpa)}hPa` : '--';
+              pushLog(`BUOY ${liveBuoy.stationId} [${liveBuoy.status}] // WVHT ${wv} DPD ${dp} PRES ${pr}`, '#5ce8ff', 'BUOY');
+            } else {
+              pushLog(`HYDROPHONE SCAN // NO LIVE CONTACTS (BUOY ${liveBuoy.status || 'IDLE'})`, '#5ce8ff', 'SONR');
+            }
+          }
           else if (sim.mode === 'RANGE_HOLD' && sim.activeStory) {
             const st = sim.activeStory;
             const elapsed = now - (st.lastTickAt || now);
@@ -4797,6 +4818,33 @@
             rackCtx.fillText('NO CONTACTS', sc.cx, sc.cy + Math.round(clipR * 0.62));
             rackCtx.textAlign = 'left';
           }
+          if (liveBuoy.stationId) {
+            const wv = Number.isFinite(liveBuoy.wvhtM) ? `${liveBuoy.wvhtM.toFixed(1)}M` : '--';
+            const pr = Number.isFinite(liveBuoy.presHpa) ? `${Math.round(liveBuoy.presHpa)}hPa` : '--';
+            const st = liveBuoy.status || 'IDLE';
+            const pillText = (st === 'LIVE' || st === 'CACHED')
+              ? `B${liveBuoy.stationId} ${wv} ${pr}`
+              : `B${liveBuoy.stationId} ${st}`;
+            rackCtx.save();
+            rackCtx.font = 'bold 10px "Courier New", monospace';
+            const padX = 6;
+            const boxW = Math.ceil(rackCtx.measureText(pillText).width + padX * 2);
+            const boxH = 16;
+            const bx = Math.round(sc.cx - boxW * 0.5);
+            const by = Math.round(sc.cy - Math.round(clipR * 0.72) - boxH * 0.5);
+            rackCtx.fillStyle = 'rgba(4, 14, 18, 0.86)';
+            rackCtx.fillRect(bx, by, boxW, boxH);
+            const borderCol = st === 'LIVE' ? 'rgba(77, 255, 94, 0.72)' : (st === 'CACHED' ? 'rgba(255, 190, 59, 0.72)' : 'rgba(255, 85, 68, 0.72)');
+            const textCol = st === 'LIVE' ? '#9effab' : (st === 'CACHED' ? '#ffe299' : '#ff9f94');
+            rackCtx.strokeStyle = borderCol;
+            rackCtx.lineWidth = 1;
+            rackCtx.strokeRect(bx, by, boxW, boxH);
+            rackCtx.fillStyle = textCol;
+            rackCtx.textAlign = 'center';
+            rackCtx.textBaseline = 'middle';
+            rackCtx.fillText(pillText, sc.cx, by + boxH * 0.5 + 0.5);
+            rackCtx.restore();
+          }
           contacts.forEach((f, idx) => {
             const dist = clipR * (0.22 + (f.distRatio || 0.4) * 0.68);
             const bx = sc.cx + Math.cos(f.angleRad || 0) * dist;
@@ -5191,7 +5239,7 @@
         const airMode = getAirspaceModeLabel();
         const headRight = (key, fb) => pillHtml(key, fb);
         if (rEl) rEl.innerHTML = `<div class="diag-head"><span>RAINVIEWER</span>${headRight('radar', liveRadar.status, 'radar')}</div><div>STATUS: ${liveRadar.status}</div><div>FRAMES: ${liveRadar.frames.length} · ${liveRadar.sourceMode}</div><div>AGE: ${formatAgeMin(liveRadar.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.radar)}</div>`;
-        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}</div><div>TRACKS: ${sim.liveFlights.length}</div><div>CACHE: ${formatAgeMin(sim.flightCacheUpdatedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.airspace)}</div>`;
+        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}${sim.lastAirError ? ` (${sim.lastAirError})` : ''}</div><div>${sim.lastAirDetail ? `ERR: ${sim.lastAirDetail}` : `TRACKS: ${sim.liveFlights.length}`}</div><div>CACHE: ${formatAgeMin(sim.flightCacheUpdatedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.airspace)}</div>`;
         if (oEl) oEl.innerHTML = `<div class="diag-head"><span>ORBIT / ISS</span>${headRight('orbit', liveOrbit.status, 'orbit')}</div><div>STATUS: ${liveOrbit.status}</div><div>TRACKS: ${liveOrbit.tracks.size}</div><div>AGE: ${formatAgeMin(liveOrbit.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.orbit)}</div>`;
         if (sEl) sEl.innerHTML = `<div class="diag-head"><span>NOAA SOLAR</span>${headRight('solar', liveSolar.status, 'solar')}</div><div>STATUS: ${liveSolar.status}${liveSolar.error ? ` (${liveSolar.error})` : ''}</div><div>KP: ${Number.isFinite(liveSolar.kp) ? liveSolar.kp.toFixed(1) : '--'}</div><div>AGE: ${formatAgeMin(liveSolar.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.solar)}</div>`;
         if (qEl) qEl.innerHTML = `<div class="diag-head"><span>USGS SEISMIC</span>${headRight('seismic', liveSeismic.status, 'seismic')}</div><div>STATUS: ${liveSeismic.status}${liveSeismic.error ? ` (${liveSeismic.error})` : ''}</div><div>M2.5+: ${liveSeismic.count}${liveSeismic.maxMag !== null ? ` (MAX M${liveSeismic.maxMag.toFixed(1)})` : ''}</div><div>AGE: ${formatAgeMin(liveSeismic.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.seismic)}</div>`;
