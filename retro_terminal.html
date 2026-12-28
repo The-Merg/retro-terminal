@@ -589,7 +589,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.86';
+      const APP_VERSION = 'v1.88';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -4416,13 +4416,30 @@
         } else if (sim.mode === 'ANOMALY' && sim.anomalyEvent) {
           const ev = sim.anomalyEvent;
           if (ev.type === 'SEISMIC') {
-            rackCtx.strokeStyle = '#ff8844'; rackCtx.lineWidth = 2; rackCtx.beginPath();
+            const mag = Number.isFinite(ev.magnitude) ? ev.magnitude : (Number.isFinite(liveSeismic.maxMag) ? liveSeismic.maxMag : 4.5);
+            const intensity = Math.max(0.12, Math.min(1, ev.intensity ?? ((mag - 2.0) / 5.8)));
+            const sev = ev.severity || (mag >= 7.0 ? 'MAJOR' : mag >= 5.5 ? 'STRONG' : mag >= 4.0 ? 'MODERATE' : 'MINOR');
+            const ringCount = mag >= 6.5 ? 4 : mag >= 5.0 ? 3 : 2;
+            rackCtx.strokeStyle = 'rgba(255, 136, 68, 0.30)';
+            for (let rIdx = 1; rIdx <= ringCount; rIdx++) {
+              const rr = clipR * (rIdx / (ringCount + 0.4));
+              const pulse = 0.88 + 0.12 * Math.sin(now * 0.004 * intensity - rIdx);
+              rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, rr * pulse, 0, Math.PI * 2); rackCtx.stroke();
+            }
+            const freq = 0.32 + intensity * 0.42;
+            const speed = 0.022 + intensity * 0.048;
+            rackCtx.strokeStyle = '#ff8844'; rackCtx.lineWidth = 2.2; rackCtx.beginPath();
             for (let x = -clipR; x <= clipR; x += 4) {
-              const amp = 10 + Math.abs(Math.sin(x * 0.14 + now * 0.02)) * (28 + (ev.intensity || 0.5) * 42);
-              const y = Math.sin(x * 0.45 + now * 0.04) * amp;
+              const env = Math.exp(-Math.pow((x - Math.sin(now * 0.0025) * (clipR * 0.28)) / (clipR * 0.42), 2));
+              const amp = 6 + (0.45 + 0.55 * env) * (16 + intensity * 44);
+              const y = Math.sin(x * freq + now * speed) * amp * Math.cos((x / clipR) * Math.PI * 0.5);
               if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y);
             }
             rackCtx.stroke();
+            const srcTag = liveSeismic.status === 'LIVE' ? 'USGS' : 'SIM';
+            rackCtx.font = 'bold 10px "Courier New", monospace'; rackCtx.fillStyle = '#ffb485'; rackCtx.textAlign = 'center';
+            rackCtx.fillText(`M${mag.toFixed(1)} · ${sev} · ${srcTag}`, sc.cx, sc.cy + clipR * 0.74);
+            rackCtx.textAlign = 'left';
           } else if (ev.type === 'RF-JAM') {
             rackCtx.strokeStyle = '#ff5544'; rackCtx.lineWidth = 1.8; rackCtx.beginPath();
             for (let x = -clipR; x <= clipR; x += 4) {
@@ -4490,6 +4507,21 @@
             rackCtx.font = 'bold 10px "Courier New", monospace';
             rackCtx.textAlign = 'center';
             rackCtx.fillText(`${obj.name.split(' ')[0]} ${tel.aos ? 'AOS' : 'LOS'} ${tel.elDeg.toFixed(0)}°`, sc.cx, sc.cy + clipR * 0.76);
+            rackCtx.textAlign = 'left';
+          } else if (ev.type === 'SOLAR') {
+            const kp = Number.isFinite(ev.kpIndex) ? ev.kpIndex : (Number.isFinite(liveSolar.kp) ? liveSolar.kp : 4.0);
+            const stormRatio = Math.max(0.15, Math.min(1, kp / 9));
+            rackCtx.strokeStyle = 'rgba(255, 190, 59, 0.35)';
+            [0.35, 0.65, 0.92].forEach((r) => { rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * r, 0, Math.PI * 2); rackCtx.stroke(); });
+            rackCtx.strokeStyle = '#ffbe3b'; rackCtx.lineWidth = 2.2; rackCtx.beginPath();
+            for (let x = -clipR; x <= clipR; x += 4) {
+              const flare = Math.exp(-Math.pow((x - Math.sin(now * 0.002) * 28) / 20, 2)) * (26 + stormRatio * 56);
+              const y = 22 - flare - Math.abs(Math.sin(x * 0.22 + now * 0.014)) * (10 + stormRatio * 18);
+              if (x === -clipR) rackCtx.moveTo(sc.cx + x, sc.cy + y); else rackCtx.lineTo(sc.cx + x, sc.cy + y);
+            }
+            rackCtx.stroke();
+            rackCtx.font = 'bold 10px "Courier New", monospace'; rackCtx.fillStyle = '#ffe299'; rackCtx.textAlign = 'center';
+            rackCtx.fillText(`KP ${kp.toFixed(1)} · ${ev.flareClass || 'X1.8'}`, sc.cx, sc.cy + clipR * 0.74);
             rackCtx.textAlign = 'left';
           } else {
             rackCtx.strokeStyle = ev.color || '#ffbe3b'; rackCtx.lineWidth = 2; rackCtx.beginPath();
@@ -4605,6 +4637,18 @@
             });
           }
 
+          if (liveNwsAlerts.count > 0) {
+            const pulse = 0.55 + 0.45 * Math.sin(now * 0.008);
+            rackCtx.save();
+            rackCtx.strokeStyle = `rgba(255, 190, 59, ${pulse.toFixed(3)})`;
+            rackCtx.lineWidth = 2.6;
+            rackCtx.beginPath(); rackCtx.arc(sc.cx, sc.cy, clipR * 0.96, 0, Math.PI * 2); rackCtx.stroke();
+            rackCtx.font = 'bold 10px "Courier New", monospace';
+            rackCtx.fillStyle = '#ffe299';
+            rackCtx.textAlign = 'center';
+            rackCtx.fillText(`NWS:${liveNwsAlerts.count}`, sc.cx, sc.cy - Math.round(clipR * 0.66));
+            rackCtx.restore();
+          }
           if (drewTile) {
             if (cal.radarTimestampEnabled !== false && liveRadar.frames.length) {
               const activeEntry = liveRadar.frames[liveRadar.frameIdx % liveRadar.frames.length];
