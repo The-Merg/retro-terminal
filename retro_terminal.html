@@ -553,6 +553,8 @@
           <span class="section-label">C64 GAMES</span>
           <div class="footer-group">
             <label class="add-btn" for="cfg-c64-folder-input" style="cursor:pointer;">PICK LOCAL FOLDER</label>
+            <button class="add-btn" id="btn-pick-fs-folder" style="display:none;">PERSIST FOLDER</button>
+            <button class="add-btn" id="btn-remount-fs-folder" style="display:none;">REMOUNT SAVED</button>
             <button class="add-btn" id="btn-verify-games">VERIFY ALL</button>
             <button class="add-btn" id="btn-add-game">+ ADD GAME</button>
           </div>
@@ -584,7 +586,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.106';
+      const APP_VERSION = 'v1.107';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -5273,6 +5275,7 @@
         sceneOverrideEl.value = '';
         syncOpenSkySettingsUi();
         renderGameRows();
+        syncPersistentFolderUi();
         settingsBackdropEl.classList.add('open');
         const holdEl = document.getElementById('cfg-hold-scene'); if (holdEl) holdEl.checked = !!sim.holdScene;
         syncActiveScenePill();
@@ -5352,7 +5355,141 @@
       document.getElementById('btn-save-games-json').addEventListener('click', () => applySettingsChanges(true));
       document.getElementById('btn-verify-games').addEventListener('click', () => verifyDraftGames());
       document.getElementById('btn-download-games-json').addEventListener('click', () => { const blob = new Blob([JSON.stringify(buildTerminalConfigPayload(), null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'retro_terminal_config.json'; a.click(); });
-      folderInputEl.addEventListener('change', (e) => { const files = Array.from(e.target.files || []); sessionBlobUrls.clear(); files.forEach((f) => sessionBlobUrls.set(f.name.toLowerCase(), URL.createObjectURL(f))); localSummaryEl.textContent = `Mounted ${files.length} local files.`; verifyDraftGames(); });
+      folderInputEl.addEventListener('change', (e) => {
+        const files = Array.from(e.target.files || []);
+        sessionBlobUrls.clear();
+        files.forEach((f) => sessionBlobUrls.set(f.name.toLowerCase(), URL.createObjectURL(f)));
+        localSummaryEl.textContent = `Mounted ${files.length} local files (session-only).`;
+        verifyDraftGames();
+      });
+
+      const FS_DB_NAME = 'retro_terminal_fs_v1';
+      const FS_STORE_NAME = 'handles';
+      const FS_HANDLE_KEY = 'c64_games_dir';
+      let persistedDirHandle = null;
+
+      function supportsPersistentFolderPicker() {
+        return typeof window.showDirectoryPicker === 'function' && typeof indexedDB !== 'undefined';
+      }
+
+      function openFsHandleDb() {
+        return new Promise((resolve, reject) => {
+          const req = indexedDB.open(FS_DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(FS_STORE_NAME)) db.createObjectStore(FS_STORE_NAME);
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async function savePersistedDirHandle(handle) {
+        if (!supportsPersistentFolderPicker() || !handle) return;
+        const db = await openFsHandleDb();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(FS_STORE_NAME, 'readwrite');
+          tx.objectStore(FS_STORE_NAME).put(handle, FS_HANDLE_KEY);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        persistedDirHandle = handle;
+      }
+
+      async function loadPersistedDirHandle() {
+        if (!supportsPersistentFolderPicker()) return null;
+        try {
+          const db = await openFsHandleDb();
+          const handle = await new Promise((resolve, reject) => {
+            const tx = db.transaction(FS_STORE_NAME, 'readonly');
+            const req = tx.objectStore(FS_STORE_NAME).get(FS_HANDLE_KEY);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+          });
+          persistedDirHandle = handle;
+          return handle;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      async function mountDirectoryHandle(handle, requestPerm = false) {
+        if (!handle) return false;
+        let perm = await handle.queryPermission({ mode: 'read' });
+        if (perm !== 'granted' && requestPerm) {
+          perm = await handle.requestPermission({ mode: 'read' });
+        }
+        if (perm !== 'granted') return false;
+
+        sessionBlobUrls.clear();
+        let count = 0;
+        for await (const [name, entry] of handle.entries()) {
+          if (entry && entry.kind === 'file') {
+            const file = await entry.getFile();
+            sessionBlobUrls.set(String(name || file.name).toLowerCase(), URL.createObjectURL(file));
+            count++;
+          }
+        }
+        localSummaryEl.textContent = `Mounted "${handle.name}" (${count} files via persistent handle).`;
+        return true;
+      }
+
+      async function syncPersistentFolderUi() {
+        const pickBtn = document.getElementById('btn-pick-fs-folder');
+        const remountBtn = document.getElementById('btn-remount-fs-folder');
+        if (!pickBtn || !remountBtn) return;
+        const supported = supportsPersistentFolderPicker();
+        pickBtn.style.display = supported ? '' : 'none';
+        const handle = supported ? (persistedDirHandle || await loadPersistedDirHandle()) : null;
+        remountBtn.style.display = (supported && handle) ? '' : 'none';
+        if (!supported) {
+          if (!sessionBlobUrls.size) localSummaryEl.textContent = 'Persistent folder API unsupported here; use PICK LOCAL FOLDER (session-only).';
+          return;
+        }
+        if (handle && !sessionBlobUrls.size) {
+          let perm = 'prompt';
+          try { perm = await handle.queryPermission({ mode: 'read' }); } catch (_) {}
+          if (perm === 'granted') {
+            await mountDirectoryHandle(handle, false);
+          } else {
+            localSummaryEl.textContent = `Saved folder: "${handle.name}" — click REMOUNT SAVED to authorize.`;
+          }
+        }
+      }
+
+      document.getElementById('btn-pick-fs-folder')?.addEventListener('click', async () => {
+        if (!supportsPersistentFolderPicker()) return;
+        try {
+          const handle = await window.showDirectoryPicker({ mode: 'read' });
+          await savePersistedDirHandle(handle);
+          const ok = await mountDirectoryHandle(handle, false);
+          await syncPersistentFolderUi();
+          if (ok) verifyDraftGames();
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            settingsStatusEl.textContent = 'Could not persist folder handle.';
+          }
+        }
+      });
+
+      document.getElementById('btn-remount-fs-folder')?.addEventListener('click', async () => {
+        const handle = persistedDirHandle || await loadPersistedDirHandle();
+        if (!handle) {
+          settingsStatusEl.textContent = 'No saved folder handle found.';
+          return;
+        }
+        try {
+          const ok = await mountDirectoryHandle(handle, true);
+          await syncPersistentFolderUi();
+          if (ok) {
+            verifyDraftGames();
+          } else {
+            settingsStatusEl.textContent = `Permission not granted for "${handle.name}".`;
+          }
+        } catch (_) {
+          settingsStatusEl.textContent = `Failed to remount "${handle.name}".`;
+        }
+      });
 
       function getCalibrationHandles() {
         const hw = cal.hardwareControls, q = cal.crtQuad, a = cal.crtArcs, sc = cal.scope, ts = cal.textSafe;
@@ -5609,6 +5746,7 @@
         }
       });
 
+      loadPersistedDirHandle().then(() => syncPersistentFolderUi()).catch(() => {});
       tryLoadDefaultBg();
       startLoop();
     })();
