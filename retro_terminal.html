@@ -590,7 +590,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.103';
+      const APP_VERSION = 'v1.104';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2235,7 +2235,7 @@
           if (!data.host || !latest || !latest.path) throw new Error('empty');
           const z = 7, { tx, ty } = latLonToTile(locationConfig.lat, locationConfig.lon, z);
           const frameKey = `${recentFrames.map((f) => f.path).join(',')}/${z}/${tx}/${ty}`;
-          if (!force && frameKey === liveRadar.lastKey && liveRadar.status === 'READY' && liveRadar.frames.length) { liveRadar.fetchedAt = now; return; }
+          if (!force && frameKey === liveRadar.lastKey && liveRadar.status === 'READY' && liveRadar.frames.length) { liveRadar.fetchedAt = now; markDiagPolled('radar', now); return; }
           liveRadar.host = data.host; liveRadar.framePath = latest.path; liveRadar.lastKey = frameKey; liveRadar.fetchedAt = now;
 
           let builtFrames = await buildRainViewerFramesAt(data.host, recentFrames, locationConfig.lat, locationConfig.lon, z);
@@ -2278,6 +2278,7 @@
           radarCompCtx.clearRect(0, 0, 256, 256);
           radarCompCtx.drawImage(builtFrames[builtFrames.length - 1].canvas, 0, 0);
           liveRadar.status = 'READY';
+          markDiagPolled('radar', now);
           logRadarSourceChange(sourceMode, sourceLabel, fallbackNote);
           const newestTime = builtFrames[builtFrames.length - 1]?.time || 0;
           const ageLabel = newestTime ? formatRadarFrameStamp(newestTime, now) : 'LIVE';
@@ -2296,6 +2297,7 @@
             return;
           }
           liveRadar.status = liveRadar.frames.length ? 'CACHED' : 'FALLBACK';
+          markDiagPolled('radar', now);
           if (now - liveRadar.lastFallbackLogAt > 120000) {
             liveRadar.lastFallbackLogAt = now;
             const unavailMsg = `RADAR FEED UNAVAILABLE // ${liveRadar.frames.length ? `CACHED (${formatAgeMin(liveRadar.fetchedAt)})` : 'SYNTHETIC CELLS'}`;
@@ -2513,6 +2515,7 @@
           sim.lastAirDetail = '';
           airspaceBackoffUntil = 0;
           sim.flightCacheUpdatedAt = Date.now();
+          markDiagPolled('airspace', sim.flightCacheUpdatedAt);
           if (normalized.length) {
             sim.liveFlights = normalized;
             sim.flightSource = 'LIVE';
@@ -2540,6 +2543,7 @@
         airspaceBackoffUntil = Date.now() + 240 * 1000;
         sim.liveFlights = [];
         sim.flightSource = 'OFFLINE';
+        markDiagPolled('airspace', Date.now());
         if (sim.mode === 'AIRSPACE_RADAR' && nowMs - lastAirspacePingLogAt >= 14000) {
           lastAirspacePingLogAt = nowMs;
           pushLog(`PING FAIL // SYSTEM OFFLINE (${sim.lastAirError || 'ERR'})`, '#ff5544', 'AIR');
@@ -2768,8 +2772,10 @@
           });
           liveOrbit.fetchedAt = now;
           liveOrbit.status = 'LIVE';
+          markDiagPolled('orbit', now);
         } catch (_) {
           liveOrbit.status = liveOrbit.tracks.size ? 'CACHED' : 'SIM';
+          markDiagPolled('orbit', now);
         }
       }
       pollLiveOrbitTelemetry(true);
@@ -2834,8 +2840,10 @@
           liveSolar.status = 'LIVE';
           liveSolar.fetchedAt = now;
           liveSolar.error = '';
+          markDiagPolled('solar', now);
         } catch (err) {
           liveSolar.status = liveSolar.fetchedAt ? 'CACHED' : 'ERR';
+          markDiagPolled('solar', now);
           liveSolar.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
         }
       }
@@ -2862,8 +2870,10 @@
           liveSeismic.status = 'LIVE';
           liveSeismic.fetchedAt = now;
           liveSeismic.error = '';
+          markDiagPolled('seismic', now);
         } catch (err) {
           liveSeismic.status = liveSeismic.fetchedAt ? 'CACHED' : 'ERR';
+          markDiagPolled('seismic', now);
           liveSeismic.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
         }
       }
@@ -2886,8 +2896,10 @@
           liveNwsAlerts.status = 'LIVE';
           liveNwsAlerts.fetchedAt = now;
           liveNwsAlerts.error = '';
+          markDiagPolled('nws', now);
         } catch (err) {
           liveNwsAlerts.status = liveNwsAlerts.fetchedAt ? 'CACHED' : 'ERR';
+          markDiagPolled('nws', now);
           liveNwsAlerts.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
         }
       }
@@ -2928,8 +2940,10 @@
           liveSwpcWind.status = (Number.isFinite(liveSwpcWind.speedKmS) || Number.isFinite(liveSwpcWind.bzNt)) ? 'LIVE' : 'ERR';
           liveSwpcWind.fetchedAt = now;
           liveSwpcWind.error = '';
+          markDiagPolled('swpc', now);
         } catch (err) {
           liveSwpcWind.status = liveSwpcWind.fetchedAt ? 'CACHED' : 'ERR';
+          markDiagPolled('swpc', now);
           liveSwpcWind.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
         }
       }
@@ -2979,10 +2993,12 @@
             liveChrono.status = 'LIVE';
             liveChrono.fetchedAt = now;
             liveChrono.error = '';
+            markDiagPolled('chrono', now);
             return;
           } catch (_) {}
         }
         liveChrono.status = liveChrono.fetchedAt ? 'CACHED' : 'ERR';
+        markDiagPolled('chrono', now);
         liveChrono.error = 'SYNC UNAVAIL';
       }
 
@@ -3003,8 +3019,10 @@
           liveLaunch.status = 'LIVE';
           liveLaunch.fetchedAt = now;
           liveLaunch.error = '';
+          markDiagPolled('launch', now);
         } catch (err) {
           liveLaunch.status = liveLaunch.fetchedAt ? 'CACHED' : 'ERR';
+          markDiagPolled('launch', now);
           liveLaunch.error = (err && err.message) ? String(err.message) : 'FETCH ERR';
         }
       }
@@ -3041,6 +3059,7 @@
             liveBuoy.status = 'LIVE';
             liveBuoy.fetchedAt = now;
             liveBuoy.error = '';
+            markDiagPolled('buoy', now);
             if (sim.mode === 'SUB_SONAR' && now - lastBuoyPingLogAt >= 18000) {
               lastBuoyPingLogAt = now;
               const wv = Number.isFinite(liveBuoy.wvhtM) ? `${liveBuoy.wvhtM.toFixed(1)}m` : '--';
@@ -3052,6 +3071,7 @@
           } catch (_) {}
         }
         liveBuoy.status = liveBuoy.fetchedAt ? 'CACHED' : 'ERR';
+        markDiagPolled('buoy', now);
         liveBuoy.error = workerBase ? 'CORS/PROXY' : 'CORS BLOCK';
         if (sim.mode === 'SUB_SONAR' && now - lastBuoyPingLogAt >= 18000) {
           lastBuoyPingLogAt = now;
@@ -5214,6 +5234,11 @@
 
       const diagRefreshState = { radar: '', airspace: '', orbit: '', solar: '', seismic: '', nws: '', swpc: '', chrono: '', launch: '', buoy: '' };
       const diagLastRefreshAt = { radar: 0, airspace: 0, orbit: 0, solar: 0, seismic: 0, nws: 0, swpc: 0, chrono: 0, launch: 0, buoy: 0 };
+      function markDiagPolled(feed, tsMs = Date.now()) {
+        if (feed && Object.prototype.hasOwnProperty.call(diagLastRefreshAt, feed)) {
+          diagLastRefreshAt[feed] = tsMs;
+        }
+      }
       function formatPollAgo(tsMs) {
         if (!tsMs) return 'NEVER';
         const sec = Math.max(0, Math.round((Date.now() - tsMs) / 1000));
@@ -5362,8 +5387,19 @@
         renderLiveFeedDiagnostics();
         verifyZipPreview(zipCodeEl.value, openSeq);
         verifyDraftGames(openSeq);
+        clearInterval(diagUiTimer);
+        diagUiTimer = setInterval(() => {
+          if (settingsBackdropEl.classList.contains('open')) renderLiveFeedDiagnostics();
+        }, 1000);
       }
-      function closeSettingsModal() { ++settingsOpenSeq; hideZipMatches(); settingsBackdropEl.classList.remove('open'); }
+      let diagUiTimer = null;
+      function closeSettingsModal() {
+        ++settingsOpenSeq;
+        clearInterval(diagUiTimer);
+        diagUiTimer = null;
+        hideZipMatches();
+        settingsBackdropEl.classList.remove('open');
+      }
       function handleSceneOverrideSelection() {
         const chosen = sceneOverrideEl.value;
         if (!chosen) return;
