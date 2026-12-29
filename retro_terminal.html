@@ -590,7 +590,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.101';
+      const APP_VERSION = 'v1.103';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2537,7 +2537,7 @@
           }
         }
 
-        airspaceBackoffUntil = Date.now() + 20 * 1000;
+        airspaceBackoffUntil = Date.now() + 240 * 1000;
         sim.liveFlights = [];
         sim.flightSource = 'OFFLINE';
         if (sim.mode === 'AIRSPACE_RADAR' && nowMs - lastAirspacePingLogAt >= 14000) {
@@ -2585,7 +2585,7 @@
       setInterval(() => {
         if (document.hidden) return;
         const fastAirPing = sim.mode === 'AIRSPACE_RADAR' && sim.liveFlights.length === 0;
-        if (fastAirPing || !sim.lastAirPingAt || (Date.now() - sim.lastAirPingAt >= 40000)) {
+        if (fastAirPing || !sim.lastAirPingAt || (Date.now() - sim.lastAirPingAt >= 240000)) {
           pollOverheadAirspace(fastAirPing);
         }
         if (sim.mode === 'SUB_SONAR' && (!liveBuoy.lastPingAt || (Date.now() - liveBuoy.lastPingAt >= 20000))) {
