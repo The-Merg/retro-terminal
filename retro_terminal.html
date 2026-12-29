@@ -591,18 +591,10 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.118';
+      const APP_VERSION = 'v1.119';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
-      const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
-      const LEGACY_STORAGE_KEYS = [
-        'retro_terminal_cal_v9',
-        'retro_terminal_location_v1',
-        'retro_terminal_c64_games_v1',
-        'retro_terminal_c64_games_v2'
-      ];
       const C64_GAME_DURATION_MS = 15000;
-      const C64_DEFAULT_LOAD_MS = 2600;
       const C64_VIDEO_SAFETY_MAX_MS = 180000;
       const C64_GAMES_DIR = './c64/games/';
       const C64_NO_GAME_PNG = './c64/c64_no_game.png';
@@ -634,14 +626,6 @@
       };
 
       const COLD_BOOT_DURATION_MS = 8200;
-      const COLD_BOOT_STEP_MS = 1250;
-      const COLD_BOOT_LINES = [
-        { text: `POWER RESTORED (${APP_VERSION}) // 120.1V RMS`, color: '#4dff5e', tag: 'BOOT' },
-        { text: 'BUS-01 & UPS INVERTER STABILIZED @ 60.00 HZ', color: '#4dff5e', tag: 'PWR' },
-        { text: 'CORE MEMORY 0..3 PARITY VERIFIED [OK]', color: '#5ce8ff', tag: 'MEM' },
-        { text: 'CHRONO / GPS LOCK RE-ACQUIRED', color: '#4dff5e', tag: 'CLK' },
-        { text: 'SCOPE DEFLECTION & VU-A/B RE-ARMED', color: '#4dff5e', tag: 'SYS' }
-      ];
 
       function randomBetweenMs(minMs, maxMs) {
         return Math.round(minMs + Math.random() * (maxMs - minMs));
@@ -666,7 +650,6 @@
         },
         terminalFont: 'VT_TERM',
         crtScanlines: false,
-        crtCurved: false,
         sfxEnabled: true,
         radarTimestampEnabled: true,
         monitorPowerLed: { x: 1014, y: 965, r: 5, color: '77, 255, 94' },
@@ -698,7 +681,6 @@
 
       const DEFAULT_LOCATION_CONFIG = {
         gpsEnabled: true,
-        simulateAirspace: false,
         zip: '20112',
         lat: 38.70427252073072,
         lon: -77.46799829244794,
@@ -731,7 +713,6 @@
           ...p,
           terminalFont: p.terminalFont === 'COURIER' ? 'COURIER' : 'VT_TERM',
           crtScanlines: typeof p.crtScanlines === 'boolean' ? p.crtScanlines : DEFAULT_CALIBRATION.crtScanlines,
-          crtCurved: typeof p.crtCurved === 'boolean' ? p.crtCurved : DEFAULT_CALIBRATION.crtCurved,
           sfxEnabled: typeof p.sfxEnabled === 'boolean' ? p.sfxEnabled : DEFAULT_CALIBRATION.sfxEnabled,
           radarTimestampEnabled: typeof p.radarTimestampEnabled === 'boolean' ? p.radarTimestampEnabled : DEFAULT_CALIBRATION.radarTimestampEnabled,
           crtQuad: { ...DEFAULT_CALIBRATION.crtQuad, ...(p.crtQuad || {}) },
@@ -770,7 +751,6 @@
           ...structuredClone(DEFAULT_LOCATION_CONFIG),
           ...parsed,
           gpsEnabled: typeof parsed.gpsEnabled === 'boolean' ? parsed.gpsEnabled : true,
-          simulateAirspace: typeof parsed.simulateAirspace === 'boolean' ? parsed.simulateAirspace : false,
           zip: String(parsed.zip ?? DEFAULT_LOCATION_CONFIG.zip).trim(),
           status: parsed.status || DEFAULT_LOCATION_CONFIG.status
         };
@@ -791,60 +771,17 @@
         return structuredClone(DEFAULT_GAME_CONFIGS);
       }
 
-      function cleanupLegacyStorageKeys() {
-        LEGACY_STORAGE_KEYS.forEach((key) => {
-          try { localStorage.removeItem(key); } catch (_) {}
-        });
-      }
-
-      function migrateAndLoadTerminalState() {
+      function loadTerminalState() {
         let parsed = null;
-        let migratedFromLegacy = false;
         try {
           const raw = localStorage.getItem(TERMINAL_STORAGE_KEY);
           if (raw) parsed = JSON.parse(raw);
         } catch (_) {}
-
-        if (!parsed) {
-          try {
-            const legacyCalRaw = localStorage.getItem('retro_terminal_cal_v9');
-            const legacyLocRaw = localStorage.getItem('retro_terminal_location_v1');
-            const legacyGamesRaw =
-              localStorage.getItem('retro_terminal_c64_games_v2') ||
-              localStorage.getItem('retro_terminal_c64_games_v1');
-
-            if (legacyCalRaw || legacyLocRaw || legacyGamesRaw) {
-              parsed = {
-                version: 1,
-                calibration: legacyCalRaw ? JSON.parse(legacyCalRaw) : null,
-                location: legacyLocRaw ? JSON.parse(legacyLocRaw) : null,
-                c64Games: legacyGamesRaw ? JSON.parse(legacyGamesRaw) : null
-              };
-              migratedFromLegacy = true;
-            }
-          } catch (_) {}
-        }
-
-        cleanupLegacyStorageKeys();
-
-        const state = {
+        return {
           cal: normalizeCalibration(parsed && parsed.calibration),
           location: normalizeLocationConfig(parsed && parsed.location),
           games: normalizeGameConfigs(parsed && parsed.c64Games)
         };
-
-        if (migratedFromLegacy) {
-          try {
-            localStorage.setItem(TERMINAL_STORAGE_KEY, JSON.stringify({
-              version: 1,
-              calibration: state.cal,
-              location: state.location,
-              c64Games: state.games
-            }));
-          } catch (_) {}
-        }
-
-        return state;
       }
 
       function loadOpenSkyConfig() {
@@ -859,7 +796,7 @@
         try { localStorage.setItem(OPENSKY_CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
       }
 
-      const initialState = migrateAndLoadTerminalState();
+      const initialState = loadTerminalState();
       let cal = initialState.cal;
       let locationConfig = initialState.location;
       let gameConfigs = initialState.games;
@@ -1073,21 +1010,6 @@
         const minX = Math.min(quad.tl.x, quad.bl.x) - (arcs.left || 0) * 0.5, maxX = Math.max(quad.tr.x, quad.br.x) + (arcs.right || 0) * 0.5;
         const minY = Math.min(quad.tl.y, quad.tr.y) - (arcs.top || 0) * 0.5, maxY = Math.max(quad.bl.y, quad.br.y) + (arcs.bottom || 0) * 0.5;
         return { x: Math.round(minX), y: Math.round(minY), w: Math.max(100, Math.round(maxX - minX)), h: Math.max(100, Math.round(maxY - minY)), bounds: { minX, minY, maxX, maxY } };
-      }
-      function computeMediaBoxRect(quad = cal.crtQuad, arcs = cal.crtArcs, mb = cal.mediaBox) {
-        const r43 = compute4by3RectInsideCrt(quad, arcs);
-        const insetX = Math.max(0, Number(mb && mb.insetX) || 0);
-        const insetY = Math.max(0, Number(mb && mb.insetY) || 0);
-        const x = r43.x + insetX;
-        const y = r43.y + insetY;
-        const w = Math.max(80, r43.w - insetX * 2);
-        const h = Math.max(80, r43.h - insetY * 2);
-        return { x, y, w, h, r43 };
-      }
-      function drawContainedMedia(ctx, source, srcW, srcH, box, bgFill = '#000000') {
-        ctx.fillStyle = bgFill;
-        ctx.fillRect(box.r43.x, box.r43.y, box.r43.w, box.r43.h);
-        ctx.drawImage(source, box.x, box.y, box.w, box.h);
       }
       function getC64TextAnchor(r43 = compute4by3RectInsideCrt()) {
         const cfg = cal.c64Text || DEFAULT_CALIBRATION.c64Text;
@@ -1544,7 +1466,6 @@
         scrollOffsetPx: 0,
         lastAirError: '',
         lastAirDetail: '',
-        lastOrbitError: '',
         ledStates: { UPLINK: true, SYS_CHK: true, DATA_LINK: true, BUFFER: false, INTRUSION: false, CARRIER: true, POWER: true }
       };
 
@@ -1793,22 +1714,18 @@
         const hasWorker = !!(openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl);
         const proxyKey = hasWorker
           ? `CONNECTED|${openSkyConfig.apiKey ? 'KEY' : 'NOKEY'}`
-          : `DISCONNECTED|${locationConfig.simulateAirspace ? 'SIM' : 'OFFLINE'}`;
+          : 'DISCONNECTED|OFFLINE';
 
         if (opts.force || proxyKey !== lastTelemetryStatus.proxy) {
           lastTelemetryStatus.proxy = proxyKey;
           if (canPushTerminalApiLog(['AEGIS_84', 'AIRSPACE_RADAR', 'SUB_SONAR'])) {
-            if (hasWorker) {
-              pushLog(`AIRSPACE PROXY: CONNECTED (${openSkyConfig.apiKey ? 'KEY SET' : 'NO KEY'})`, '#5ce8ff', 'AIR');
-            } else {
-              pushLog(
-                locationConfig.simulateAirspace
-                  ? 'AIRSPACE PROXY: DISCONNECTED // SIM FALLBACK'
-                  : 'AIRSPACE PROXY: DISCONNECTED',
-                '#5ce8ff',
-                'AIR'
-              );
-            }
+            pushLog(
+              hasWorker
+                ? `AIRSPACE PROXY: CONNECTED (${openSkyConfig.apiKey ? 'KEY SET' : 'NO KEY'})`
+                : 'AIRSPACE PROXY: DISCONNECTED',
+              '#5ce8ff',
+              'AIR'
+            );
           }
         }
 
@@ -1964,10 +1881,8 @@
       const liveRadar = {
         host: '', framePath: '', fetchedAt: 0, lastKey: '', status: 'IDLE', lastFallbackLogAt: 0,
         sourceMode: 'LOCAL', sourceLabel: 'LOCAL', sourceZoom: 7, fallbackNote: '', lastLoggedSourceKey: '', lastLoopWrapLoggedAt: 0,
-        tiles: new Map(), frames: [], frameIdx: 0, lastStepAt: 0, lastWxHeartbeatAt: 0, composite: document.createElement('canvas')
+        tiles: new Map(), frames: [], frameIdx: 0, lastStepAt: 0, lastWxHeartbeatAt: 0
       };
-      liveRadar.composite.width = 256; liveRadar.composite.height = 256;
-      const radarCompCtx = liveRadar.composite.getContext('2d');
 
       function formatRadarFrameStamp(unixSec, nowMs = Date.now()) {
         if (!unixSec) return 'LIVE';
@@ -2168,8 +2083,6 @@
           liveRadar.sourceLabel = sourceLabel;
           liveRadar.sourceZoom = sourceZoom;
           liveRadar.fallbackNote = fallbackNote;
-          radarCompCtx.clearRect(0, 0, 256, 256);
-          radarCompCtx.drawImage(builtFrames[builtFrames.length - 1].canvas, 0, 0);
           liveRadar.status = 'READY';
           markDiagPolled('radar', now);
           logRadarSourceChange(sourceMode, sourceLabel, fallbackNote);
@@ -2310,18 +2223,6 @@
         }
       }
 
-      function generateFallbackFlights() {
-        const base = [
-          { callsign: 'UAL1482', icao: 'A0C412', alt: '34000', spd: '452', hdg: '048', bogey: false },
-          { callsign: 'DAL2091', icao: 'A19F88', alt: '28500', spd: '418', hdg: '215', bogey: false },
-          { callsign: 'AAL774',  icao: 'A24B09', alt: '16200', spd: '312', hdg: '112', bogey: false },
-          { callsign: 'PAT44',   icao: 'AE1104', alt: '08400', spd: '225', hdg: '334', bogey: false },
-          { callsign: 'SWA1905', icao: 'A38E21', alt: '19800', spd: '356', hdg: '184', bogey: false },
-          { callsign: 'BOGEY-7', icao: 'F0091A', alt: '22100', spd: '488', hdg: '296', bogey: false }
-        ].map((s, idx) => ({ ...s, angleRad: ((idx * 60 + 22) * Math.PI) / 180, distRatio: 0.24 + ((idx * 17 + 8) % 58) / 100, trail: [], lastSweepHitAt: 0 }));
-        return assignBogeyFlags(base);
-      }
-
       function normalizeOpenSkyStates(states) {
         const airborne = (Array.isArray(states) ? states : [])
           .filter((st) => Array.isArray(st) && !st[8] && st[7] !== null && st[7] !== undefined && Number.isFinite(Number(st[7])))
@@ -2347,19 +2248,6 @@
         return 'OFFLINE';
       }
 
-      function saveFlightCache(flights, source) {
-        try { localStorage.setItem(FLIGHT_CACHE_KEY, JSON.stringify({ ts: Date.now(), source, flights })); } catch (_) {}
-      }
-      function loadFreshFlightCache(maxAgeMs = 2 * 60 * 1000) {
-        try {
-          const parsed = JSON.parse(localStorage.getItem(FLIGHT_CACHE_KEY) || 'null');
-          if (parsed && Array.isArray(parsed.flights) && Date.now() - parsed.ts < maxAgeMs) return parsed;
-        } catch (_) {}
-        return null;
-      }
-
-      let lastAirFallbackLogAt = 0;
-      let lastEmptyAirLogAt = 0;
       let airspaceBackoffUntil = 0;
       let lastAirspacePingLogAt = 0;
       async function pollOverheadAirspace(force = false) {
@@ -2662,18 +2550,17 @@
           markDiagPolled('orbit', now);
         }
       }
-      pollLiveOrbitTelemetry(true);
 
       /* ---------------------------------------------------------
          Live Space Weather (NOAA SWPC), Seismic (USGS), & NWS Alerts
       --------------------------------------------------------- */
-      const liveSolar = { status: 'IDLE', kp: null, flux: null, fetchedAt: 0, error: '' };
+      const liveSolar = { status: 'IDLE', kp: null, fetchedAt: 0, error: '' };
       const liveSeismic = { status: 'IDLE', count: 0, maxMag: null, topPlace: '', fetchedAt: 0, error: '' };
       const liveNwsAlerts = { status: 'IDLE', count: 0, topEvent: '', fetchedAt: 0, error: '' };
-      const liveSwpcWind = { status: 'IDLE', speedKmS: null, bzNt: null, density: null, fetchedAt: 0, error: '' };
+      const liveSwpcWind = { status: 'IDLE', speedKmS: null, bzNt: null, fetchedAt: 0, error: '' };
       const liveChrono = { status: 'IDLE', offsetMs: null, utcIso: '', tz: 'UTC', fetchedAt: 0, error: '' };
       const liveLaunch = { status: 'IDLE', name: '', pad: '', netIso: '', tMinusSec: null, fetchedAt: 0, error: '' };
-      const liveBuoy = { status: 'IDLE', stationId: '', name: '', distKm: null, wvhtM: null, dpdSec: null, wtmpC: null, presHpa: null, source: 'NONE', fetchedAt: 0, error: '' };
+      const liveBuoy = { status: 'IDLE', stationId: '', name: '', distKm: null, wvhtM: null, presHpa: null, source: 'NONE', fetchedAt: 0, error: '' };
       const COASTAL_BUOYS = [
         { id: '44014', name: 'VIRGINIA BEACH', lat: 36.611, lon: -74.842 },
         { id: '44009', name: 'DELAWARE BAY', lat: 38.461, lon: -74.703 },
@@ -3172,9 +3059,7 @@
             const parsed = parseNdbcLatestText(txt);
             if (!parsed || (parsed.wvhtM === null && parsed.presHpa === null && parsed.wtmpC === null)) continue;
             liveBuoy.wvhtM = parsed.wvhtM;
-            liveBuoy.dpdSec = parsed.dpdSec;
             liveBuoy.presHpa = parsed.presHpa;
-            liveBuoy.wtmpC = parsed.wtmpC;
             liveBuoy.source = cand.src;
             liveBuoy.status = 'LIVE';
             liveBuoy.fetchedAt = now;
@@ -4268,9 +4153,6 @@
         crtCtx.save(); crtCtx.globalAlpha = Math.max(0.08, computeBrownoutDimFactor(now));
         const ts = cal.textSafe, safeW = Math.max(240, ts.w - Math.max(9, ((cal.crtArcs.right || 12) + 12) * 0.5));
         crtCtx.fillStyle = bootP !== null ? '#5ce8ff' : (sim.brownoutActive ? '#ffbe3b' : '#4dff5e'); crtCtx.font = getTerminalFontString(20, true);
-        const compactRadarTag = liveRadar.status === 'READY'
-          ? (liveRadar.sourceMode === 'LOCAL' ? 'RV:LOCAL' : `${liveRadar.sourceMode}:${liveRadar.sourceLabel}`)
-          : (liveRadar.status === 'CACHED' ? `CACHED:${liveRadar.sourceLabel || 'LOCAL'}` : 'SYNTH');
         const rawModeTitle = bootP !== null
           ? 'COLD BOOT // SUBSYSTEM SELF-TEST'
           : (sim.activeStory ? sim.activeStory.title : 'AEGIS-84 TELEMETRY CONSOLE');
@@ -5566,13 +5448,10 @@
       document.getElementById('btn-add-game').addEventListener('click', () => { draftGames.push({ name: '', type: 'png', url: '' }); renderGameRows(); });
       function applySettingsChanges(shouldClose) {
         const prevSfx = !!sfxEnabled, prevGps = !!locationConfig.gpsEnabled;
-        const prevSimAir = !!locationConfig.simulateAirspace;
         const nextSfx = !!sfxToggleEl.checked, nextGps = !!gpsEnabledEl.checked;
-        const nextSimAir = !!(airspaceSimToggleEl && airspaceSimToggleEl.checked);
         cal.radarTimestampEnabled = !!radarTimestampToggleEl.checked;
         setSfxEnabled(nextSfx, { skipSave: true });
         locationConfig.gpsEnabled = nextGps;
-        locationConfig.simulateAirspace = nextSimAir;
         locationConfig.zip = zipCodeEl.value.trim();
         gameConfigs = draftGames.filter((g) => g.name.trim());
         saveTerminalState();
@@ -5580,11 +5459,6 @@
         setUnsavedBadge(false);
         syncTelemetryStatusLog('CFG');
         if (prevSfx !== nextSfx && canPushTerminalApiLog(['AEGIS_84'])) pushLog(`SOUND F/X -> ${nextSfx ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
-        if (prevSimAir !== nextSimAir) {
-          airspaceBackoffUntil = 0;
-          if (canPushTerminalApiLog(['AEGIS_84', 'AIRSPACE_RADAR', 'SUB_SONAR'])) pushLog(`AIRSPACE SIMULATION -> ${nextSimAir ? 'ON' : 'OFF'}`, '#ffbe3b', 'AIR');
-          pollOverheadAirspace(true).then(() => { if (sim.mode === 'AIRSPACE_RADAR') setMode('AIRSPACE_RADAR', { silent: true }); });
-        }
         if (!prevGps && nextGps) triggerPermissionGrantRecheck();
         if (shouldClose) closeSettingsModal();
         else {
