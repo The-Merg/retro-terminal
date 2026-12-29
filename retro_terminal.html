@@ -48,7 +48,7 @@
       overflow: hidden;
     }
 
-    #bg-img, #bezel-canvas, #crt-canvas, #crt-webgl-canvas, #rack-canvas, #overlay-canvas {
+    #bg-img, #bezel-canvas, #crt-canvas, #rack-canvas, #overlay-canvas {
       position: absolute;
       inset: 0;
       width: 100%;
@@ -59,9 +59,9 @@
 
     #bg-img { object-fit: fill; pointer-events: none; opacity: 0; transition: opacity 0.25s ease; }
     #bg-img.loaded { opacity: 1; }
-    #crt-canvas { opacity: 0; pointer-events: none; }
+    #crt-canvas { opacity: 1; pointer-events: none; }
     #crt-canvas.fallback-visible { opacity: 1; }
-    #bezel-canvas, #crt-webgl-canvas, #rack-canvas { pointer-events: none; }
+    #bezel-canvas, #rack-canvas { pointer-events: none; }
     #overlay-canvas { pointer-events: auto; z-index: 20; cursor: default; }
     #overlay-canvas.interactive { cursor: crosshair; }
 
@@ -424,7 +424,6 @@
       <img id="bg-img" alt="" />
       <canvas id="bezel-canvas" width="1920" height="1080"></canvas>
       <canvas id="crt-canvas" width="1920" height="1080"></canvas>
-      <canvas id="crt-webgl-canvas" width="1920" height="1080"></canvas>
       <canvas id="rack-canvas" width="1920" height="1080"></canvas>
       <canvas id="overlay-canvas" width="1920" height="1080"></canvas>
     </div>
@@ -485,11 +484,6 @@
             </optgroup>
           </select>
         </div>
-        <label class="toggle-row" for="cfg-crt-curved">
-          <input type="checkbox" id="cfg-crt-curved" />
-          <span>CURVED MONITOR (WEBGL BARREL WARP)</span>
-        </label>
-
         <label class="toggle-row" for="cfg-sfx-enabled">
           <input type="checkbox" id="cfg-sfx-enabled" />
           <span>SOUND F/X ENABLED (RIGHT SLIDE SWITCH &amp; VU-B)</span>
@@ -590,7 +584,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.104';
+      const APP_VERSION = 'v1.106';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -887,7 +881,6 @@
       const bgImgEl = document.getElementById('bg-img');
       const bezelCanvas = document.getElementById('bezel-canvas');
       const crtCanvas = document.getElementById('crt-canvas');
-      const crtWebGlCanvas = document.getElementById('crt-webgl-canvas');
       const rackCanvas = document.getElementById('rack-canvas');
       const overlayCanvas = document.getElementById('overlay-canvas');
 
@@ -901,7 +894,6 @@
       const overlayCtx = overlayCanvas.getContext('2d');
 
       const settingsBackdropEl = document.getElementById('settings-backdrop');
-      const curvedToggleEl = document.getElementById('cfg-crt-curved');
       const sfxToggleEl = document.getElementById('cfg-sfx-enabled');
       const radarTimestampToggleEl = document.getElementById('cfg-radar-timestamp');
       const gpsEnabledEl = document.getElementById('cfg-gps-enabled');
@@ -916,114 +908,6 @@
       const settingsStatusEl = document.getElementById('settings-status');
       const calHudEl = document.getElementById('cal-hud');
       const calReadoutEl = document.getElementById('cal-selected-readout');
-
-      /* ---------------------------------------------------------
-         WebGL Barrel-Distortion Post-Process
-      --------------------------------------------------------- */
-      const crtWebGl = (() => {
-        const gl = crtWebGlCanvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
-        if (!gl) {
-          crtWebGlCanvas.style.display = 'none';
-          crtCanvas.classList.add('fallback-visible');
-          return null;
-        }
-        let contextLost = false;
-        crtWebGlCanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); contextLost = true; }, false);
-        crtWebGlCanvas.addEventListener('webglcontextrestored', () => {
-          contextLost = false;
-          if (cal.crtCurved === true) { crtWebGlCanvas.style.display = ''; crtCanvas.classList.remove('fallback-visible'); }
-        }, false);
-
-        const vsSource = `
-          attribute vec2 aPos;
-          varying vec2 vUv;
-          void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }
-        `;
-        const fsSource = `
-          precision mediump float;
-          varying vec2 vUv;
-          uniform sampler2D uTex;
-          uniform vec2 uMin;
-          uniform vec2 uMax;
-          uniform float uCurvature;
-          uniform float uCornerRadius;
-          vec2 barrelWarp(vec2 p, float k) { return p * (1.0 + k * dot(p, p)); }
-          float roundedBoxSdf(vec2 p, vec2 b, float r) {
-            vec2 q = abs(p) - b + vec2(r);
-            return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-          }
-          void main() {
-            vec2 fragUv = vec2(vUv.x, 1.0 - vUv.y);
-            vec2 span = max(uMax - uMin, vec2(0.0001));
-            vec2 local = (fragUv - uMin) / span;
-            if (local.x < -0.04 || local.x > 1.04 || local.y < -0.04 || local.y > 1.04) discard;
-            vec2 centered = (local * 2.0 - 1.0) * 0.96;
-            vec2 warped = barrelWarp(centered, uCurvature);
-            vec2 sampleLocal = warped * 0.5 + 0.5;
-            if (sampleLocal.x < 0.0 || sampleLocal.x > 1.0 || sampleLocal.y < 0.0 || sampleLocal.y > 1.0) discard;
-            float dist = roundedBoxSdf(warped, vec2(0.99, 0.99), uCornerRadius);
-            float mask = 1.0 - smoothstep(-0.015, 0.015, dist);
-            if (mask <= 0.001) discard;
-            vec4 texColor = texture2D(uTex, uMin + sampleLocal * span);
-            float vig = clamp(1.0 - dot(centered * 0.55, centered * 0.55) * 0.25, 0.72, 1.0);
-            gl_FragColor = vec4(texColor.rgb * vig, texColor.a * mask);
-          }
-        `;
-        function compileShader(type, src) {
-          const sh = gl.createShader(type);
-          gl.shaderSource(sh, src);
-          gl.compileShader(sh);
-          return gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? sh : null;
-        }
-        const vs = compileShader(gl.VERTEX_SHADER, vsSource);
-        const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
-        if (!vs || !fs) { crtWebGlCanvas.style.display = 'none'; crtCanvas.classList.add('fallback-visible'); return null; }
-        const program = gl.createProgram();
-        gl.attachShader(program, vs); gl.attachShader(program, fs); gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { crtWebGlCanvas.style.display = 'none'; crtCanvas.classList.add('fallback-visible'); return null; }
-        const quadBuf = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
-        const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        const aPosLoc = gl.getAttribLocation(program, 'aPos');
-        const uTexLoc = gl.getUniformLocation(program, 'uTex');
-        const uMinLoc = gl.getUniformLocation(program, 'uMin');
-        const uMaxLoc = gl.getUniformLocation(program, 'uMax');
-        const uCurvatureLoc = gl.getUniformLocation(program, 'uCurvature');
-        const uCornerRadiusLoc = gl.getUniformLocation(program, 'uCornerRadius');
-        gl.viewport(0, 0, crtWebGlCanvas.width, crtWebGlCanvas.height);
-        gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-
-        return {
-          render(sourceCanvas, bounds) {
-            if (cal.crtCurved !== true) { crtWebGlCanvas.style.display = 'none'; crtCanvas.classList.add('fallback-visible'); return false; }
-            if (contextLost) return false;
-            gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-            gl.useProgram(program);
-            gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
-            gl.enableVertexAttribArray(aPosLoc);
-            gl.vertexAttribPointer(aPosLoc, 2, gl.FLOAT, false, 0, 0);
-            gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
-            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-            try {
-              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvas);
-              crtWebGlCanvas.style.display = ''; crtCanvas.classList.remove('fallback-visible');
-            } catch (_) { crtCanvas.classList.add('fallback-visible'); return false; }
-            gl.uniform1i(uTexLoc, 0);
-            gl.uniform2f(uMinLoc, bounds.minX / 1920, bounds.minY / 1080);
-            gl.uniform2f(uMaxLoc, bounds.maxX / 1920, bounds.maxY / 1080);
-            gl.uniform1f(uCurvatureLoc, 0.08);
-            gl.uniform1f(uCornerRadiusLoc, 0.14);
-            gl.drawArrays(gl.TRIANGLES, 0, 6);
-            return true;
-          }
-        };
-      })();
 
       /* ---------------------------------------------------------
          Toggle Switch Sprites
@@ -1604,7 +1488,13 @@
       function stopC64Video() {
         c64VideoReady = false;
         if (!c64ActiveVideoEl) return;
-        try { c64ActiveVideoEl.pause(); c64ActiveVideoEl.removeAttribute('src'); c64ActiveVideoEl.load(); } catch (_) {}
+        try {
+          c64ActiveVideoEl.pause();
+          c64ActiveVideoEl.removeAttribute('src');
+          c64ActiveVideoEl.load();
+          if (c64ActiveVideoEl.parentNode) c64ActiveVideoEl.parentNode.removeChild(c64ActiveVideoEl);
+        } catch (_) {}
+        c64ActiveVideoEl = null;
       }
 
       /* ---------------------------------------------------------
@@ -3748,7 +3638,7 @@
             const h = cal.textSafe.h;
             sim.amberRain.drops.forEach((d) => {
               d.y += d.speed * dtSec;
-              if (now >= d.tickAt) { d.tickAt = now + 90 + Math.random() * 120; d.chars[Math.floor(Math.random() * d.chars.length)] = sim.amberRain.charset[Math.floor(Math.random() * sim.amberRain.charset.length)]; }
+              if (now >= d.tickAt) { d.tickAt = now + 140 + Math.random() * 180; d.chars[Math.floor(Math.random() * d.chars.length)] = sim.amberRain.charset[Math.floor(Math.random() * sim.amberRain.charset.length)]; }
               if (d.y - d.len * 20 > h) d.y = -Math.random() * 120;
             });
           }
@@ -3794,7 +3684,7 @@
             else if (mr.dialGhost.text && now >= mr.dialGhost.until) mr.dialGhost.text = '';
             mr.drops.forEach((d) => {
               d.y += d.speed * speedScale * dtSec;
-              if (now >= d.tickAt) { d.tickAt = now + 90 + Math.random() * 160; if (!d.word && !d.numStr) d.chars[Math.floor(Math.random() * d.chars.length)] = mr.charset[Math.floor(Math.random() * mr.charset.length)]; if (Math.random() < 0.14) d.glintRow = Math.floor(Math.random() * Math.max(4, d.len)); if (Math.random() < 0.1) d.splitLead = !d.splitLead; }
+              if (now >= d.tickAt) { d.tickAt = now + 140 + Math.random() * 200; if (!d.word && !d.numStr) d.chars[Math.floor(Math.random() * d.chars.length)] = mr.charset[Math.floor(Math.random() * mr.charset.length)]; if (Math.random() < 0.14) d.glintRow = Math.floor(Math.random() * Math.max(4, d.len)); if (Math.random() < 0.1) d.splitLead = !d.splitLead; }
               if (d.y - d.len * 22 > h) { d.y = -Math.random() * 180; d.numStr = Math.random() < 0.12 ? MATRIX_NUMERIC_DROPS[Math.floor(Math.random() * MATRIX_NUMERIC_DROPS.length)] : null; d.word = !d.numStr && Math.random() < 0.14 ? MATRIX_WORDS[Math.floor(Math.random() * MATRIX_WORDS.length)] : null; const tag = d.word || d.numStr; if (tag) for (let i = 0; i < tag.length; i++) d.chars[i] = tag[i]; }
             });
           }
@@ -4019,14 +3909,12 @@
         ctx.fillRect(x, y, w, h);
         ctx.restore();
       }
-      function applyCrtOutput(sourceCanvas, bounds) {
-        if (cal.crtCurved === true && crtWebGl) {
-          if (!crtWebGl.render(sourceCanvas, bounds)) { crtCtx.clearRect(0, 0, 1920, 1080); crtCtx.drawImage(sourceCanvas, 0, 0); crtCanvas.classList.add('fallback-visible'); }
-        } else {
-          crtWebGlCanvas.style.display = 'none';
-          if (sourceCanvas !== crtCanvas) { crtCtx.clearRect(0, 0, 1920, 1080); crtCtx.drawImage(sourceCanvas, 0, 0); }
-          crtCanvas.classList.add('fallback-visible');
+      function applyCrtOutput(sourceCanvas) {
+        if (sourceCanvas !== crtCanvas) {
+          crtCtx.clearRect(0, 0, 1920, 1080);
+          crtCtx.drawImage(sourceCanvas, 0, 0);
         }
+        crtCanvas.classList.add('fallback-visible');
       }
       function computeBrownoutDimFactor(now) {
         if (!sim.brownoutActive) return 1;
@@ -5006,14 +4894,20 @@
           rackCtx.closePath();
           rackCtx.fill();
 
-          // Leading sweep beam with soft bloom
-          rackCtx.strokeStyle = 'rgba(136, 238, 255, 0.92)';
-          rackCtx.lineWidth = 2.2;
-          rackCtx.shadowColor = '#5ce8ff';
-          rackCtx.shadowBlur = 8;
+          // Leading sweep beam with pre-layered glow (avoids costly shadowBlur pass)
+          const bxEnd = sc.cx + Math.cos(sweep) * clipR;
+          const byEnd = sc.cy + Math.sin(sweep) * clipR;
+          rackCtx.strokeStyle = 'rgba(92, 232, 255, 0.22)';
+          rackCtx.lineWidth = 7.5;
           rackCtx.beginPath();
           rackCtx.moveTo(sc.cx, sc.cy);
-          rackCtx.lineTo(sc.cx + Math.cos(sweep) * clipR, sc.cy + Math.sin(sweep) * clipR);
+          rackCtx.lineTo(bxEnd, byEnd);
+          rackCtx.stroke();
+          rackCtx.strokeStyle = 'rgba(136, 238, 255, 0.92)';
+          rackCtx.lineWidth = 2.0;
+          rackCtx.beginPath();
+          rackCtx.moveTo(sc.cx, sc.cy);
+          rackCtx.lineTo(bxEnd, byEnd);
           rackCtx.stroke();
           rackCtx.restore();
 
@@ -5371,7 +5265,6 @@
       function openSettingsModal() {
         const openSeq = ++settingsOpenSeq;
         draftGames = structuredClone(gameConfigs);
-        curvedToggleEl.checked = !!cal.crtCurved;
         sfxToggleEl.checked = !!sfxEnabled;
         radarTimestampToggleEl.checked = cal.radarTimestampEnabled !== false;
         gpsEnabledEl.checked = locationConfig.gpsEnabled !== false;
@@ -5390,7 +5283,7 @@
         clearInterval(diagUiTimer);
         diagUiTimer = setInterval(() => {
           if (settingsBackdropEl.classList.contains('open')) renderLiveFeedDiagnostics();
-        }, 1000);
+        }, 2500);
       }
       let diagUiTimer = null;
       function closeSettingsModal() {
@@ -5424,11 +5317,10 @@
       settingsBackdropEl.addEventListener('click', (e) => { if (e.target === settingsBackdropEl) closeSettingsModal(); });
       document.getElementById('btn-add-game').addEventListener('click', () => { draftGames.push({ name: '', type: 'png', url: '' }); renderGameRows(); });
       function applySettingsChanges(shouldClose) {
-        const prevCurved = !!cal.crtCurved, prevSfx = !!sfxEnabled, prevGps = !!locationConfig.gpsEnabled;
+        const prevSfx = !!sfxEnabled, prevGps = !!locationConfig.gpsEnabled;
         const prevSimAir = !!locationConfig.simulateAirspace;
-        const nextCurved = !!curvedToggleEl.checked, nextSfx = !!sfxToggleEl.checked, nextGps = !!gpsEnabledEl.checked;
+        const nextSfx = !!sfxToggleEl.checked, nextGps = !!gpsEnabledEl.checked;
         const nextSimAir = !!(airspaceSimToggleEl && airspaceSimToggleEl.checked);
-        cal.crtCurved = nextCurved;
         cal.radarTimestampEnabled = !!radarTimestampToggleEl.checked;
         setSfxEnabled(nextSfx, { skipSave: true });
         locationConfig.gpsEnabled = nextGps;
@@ -5438,7 +5330,6 @@
         saveTerminalState();
         setUnsavedBadge(false);
         syncTelemetryStatusLog('CFG');
-        if (prevCurved !== nextCurved) pushLog(`CRT CURVE -> ${nextCurved ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
         if (prevSfx !== nextSfx) pushLog(`SOUND F/X -> ${nextSfx ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
         if (prevSimAir !== nextSimAir) {
           airspaceBackoffUntil = 0;
@@ -5685,11 +5576,17 @@
       /* ---------------------------------------------------------
          Idle Guardrails
       --------------------------------------------------------- */
-      let rafId = 0, lastFrameTime = performance.now();
+      let rafId = 0, lastFrameTime = performance.now(), lastDrawTime = 0;
+      const TARGET_FRAME_MS = 41; // ~24 FPS cap for low ambient CPU/GPU usage
       function frame(now) {
         if (document.hidden) { rafId = 0; return; }
+        if (lastDrawTime && (now - lastDrawTime) < TARGET_FRAME_MS) {
+          rafId = requestAnimationFrame(frame);
+          return;
+        }
         const dtSec = Math.min(0.1, Math.max(0.001, (now - lastFrameTime) / 1000));
         lastFrameTime = now;
+        lastDrawTime = now;
         stepSimulation(now, dtSec);
         renderCrtScreen(now);
         renderRackInstruments(now);
