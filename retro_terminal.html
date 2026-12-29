@@ -243,7 +243,8 @@
       font-weight: 700;
       cursor: pointer;
     }
-    .add-btn:hover { background: rgba(77, 255, 94, 0.28); color: #ffffff; }
+    .add-btn:hover:not(:disabled) { background: rgba(77, 255, 94, 0.28); color: #ffffff; }
+    .add-btn:disabled { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.4); }
 
     #game-rows { display: flex; flex-direction: column; gap: 8px; }
     .game-row {
@@ -497,14 +498,16 @@
         <div class="section-bar">
           <span class="section-label">LOCATION (GPS FIRST, ZIP FALLBACK / DEFAULT)</span>
         </div>
-        <label class="toggle-row" for="cfg-gps-enabled">
-          <input type="checkbox" id="cfg-gps-enabled" checked />
-          <span>GPS / LOCATION ENABLED</span>
-        </label>
-        <div class="zip-wrap">
-          <input id="cfg-zip-code" type="text" class="game-name-input zip-input" maxlength="10" placeholder="ZIP (e.g. 20112)" autocomplete="off" />
-          <span class="zip-verify-label" id="cfg-zip-preview">TYPE TO SEARCH</span>
-          <div class="zip-matches" id="cfg-zip-matches" role="listbox"></div>
+        <div class="toggle-row" style="justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+          <label for="cfg-gps-enabled" style="display:flex;align-items:center;gap:8px;cursor:pointer;flex-shrink:0;">
+            <input type="checkbox" id="cfg-gps-enabled" checked />
+            <span>GPS / LOCATION ENABLED</span>
+          </label>
+          <div class="zip-wrap" style="flex: 1 1 360px; justify-content: flex-end;">
+            <input id="cfg-zip-code" type="text" class="game-name-input zip-input" maxlength="10" placeholder="ZIP (e.g. 20112)" autocomplete="off" />
+            <span class="zip-verify-label" id="cfg-zip-preview">TYPE TO SEARCH</span>
+            <div class="zip-matches" id="cfg-zip-matches" role="listbox"></div>
+          </div>
         </div>
 
         <div class="section-bar">
@@ -552,11 +555,10 @@
         <div class="section-bar">
           <span class="section-label">C64 GAMES</span>
           <div class="footer-group">
-            <label class="add-btn" for="cfg-c64-folder-input" style="cursor:pointer;">PICK LOCAL FOLDER</label>
-            <button class="add-btn" id="btn-pick-fs-folder" style="display:none;">PERSIST FOLDER</button>
-            <button class="add-btn" id="btn-remount-fs-folder" style="display:none;">REMOUNT SAVED</button>
-            <button class="add-btn" id="btn-verify-games">VERIFY ALL</button>
-            <button class="add-btn" id="btn-add-game">+ ADD GAME</button>
+            <button type="button" class="add-btn" id="btn-pick-fs-folder">PICK LOCAL FOLDER</button>
+            <button type="button" class="add-btn" id="btn-remount-fs-folder" disabled>REMOUNT SAVED</button>
+            <button type="button" class="add-btn" id="btn-verify-games">VERIFY ALL</button>
+            <button type="button" class="add-btn" id="btn-add-game">+ ADD GAME</button>
           </div>
           <input type="file" id="cfg-c64-folder-input" webkitdirectory directory multiple accept="image/png,image/jpeg,image/webp,video/mp4" style="display:none;" />
         </div>
@@ -586,7 +588,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.107';
+      const APP_VERSION = 'v1.108';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -5439,11 +5441,13 @@
         const remountBtn = document.getElementById('btn-remount-fs-folder');
         if (!pickBtn || !remountBtn) return;
         const supported = supportsPersistentFolderPicker();
-        pickBtn.style.display = supported ? '' : 'none';
         const handle = supported ? (persistedDirHandle || await loadPersistedDirHandle()) : null;
-        remountBtn.style.display = (supported && handle) ? '' : 'none';
+        remountBtn.disabled = !(supported && handle);
+        remountBtn.title = (supported && handle)
+          ? `Remount saved folder "${handle.name}"`
+          : (supported ? 'No saved folder in IndexedDB' : 'Persistent remount requires Chrome/Edge');
         if (!supported) {
-          if (!sessionBlobUrls.size) localSummaryEl.textContent = 'Persistent folder API unsupported here; use PICK LOCAL FOLDER (session-only).';
+          if (!sessionBlobUrls.size) localSummaryEl.textContent = 'Session-only picker active (persistent remount unsupported in this browser).';
           return;
         }
         if (handle && !sessionBlobUrls.size) {
@@ -5458,7 +5462,10 @@
       }
 
       document.getElementById('btn-pick-fs-folder')?.addEventListener('click', async () => {
-        if (!supportsPersistentFolderPicker()) return;
+        if (!supportsPersistentFolderPicker()) {
+          folderInputEl.click();
+          return;
+        }
         try {
           const handle = await window.showDirectoryPicker({ mode: 'read' });
           await savePersistedDirHandle(handle);
@@ -5467,7 +5474,7 @@
           if (ok) verifyDraftGames();
         } catch (err) {
           if (err && err.name !== 'AbortError') {
-            settingsStatusEl.textContent = 'Could not persist folder handle.';
+            folderInputEl.click();
           }
         }
       });
