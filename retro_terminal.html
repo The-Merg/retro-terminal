@@ -591,7 +591,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.119';
+      const APP_VERSION = 'v1.120';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const C64_GAME_DURATION_MS = 15000;
@@ -2560,7 +2560,7 @@
       const liveSwpcWind = { status: 'IDLE', speedKmS: null, bzNt: null, fetchedAt: 0, error: '' };
       const liveChrono = { status: 'IDLE', offsetMs: null, utcIso: '', tz: 'UTC', fetchedAt: 0, error: '' };
       const liveLaunch = { status: 'IDLE', name: '', pad: '', netIso: '', tMinusSec: null, fetchedAt: 0, error: '' };
-      const liveBuoy = { status: 'IDLE', stationId: '', name: '', distKm: null, wvhtM: null, presHpa: null, source: 'NONE', fetchedAt: 0, error: '' };
+      const liveBuoy = { status: 'IDLE', stationId: '', name: '', distKm: null, wvhtM: null, presHpa: null, wtmpC: null, wspdMs: null, sampleAge: '', rowCount: 0, source: 'NONE', fetchedAt: 0, error: '' };
       const COASTAL_BUOYS = [
         { id: '44014', name: 'VIRGINIA BEACH', lat: 36.611, lon: -74.842 },
         { id: '44009', name: 'DELAWARE BAY', lat: 38.461, lon: -74.703 },
@@ -2582,19 +2582,40 @@
         return { buoy: best, distKm: Math.round(bestDist) };
       }
       function parseNdbcLatestText(txt) {
-        const lines = String(txt || '').split(/\r?\n/).filter((l) => l && !l.startsWith('#'));
-        if (lines.length < 1) return null;
-        const parts = lines[0].trim().split(/\s+/);
-        const num = (idx) => {
+        const rawLines = String(txt || '').split(/\r?\n/).filter((l) => l.trim());
+        const headerLine = rawLines.find((l) => /^#\s*YY\b/i.test(l));
+        const headers = headerLine ? headerLine.replace(/^#\s*/, '').trim().split(/\s+/).map((h) => h.toUpperCase()) : [];
+        const idxOf = (name, fallback) => {
+          const i = headers.indexOf(name);
+          return i >= 0 ? i : fallback;
+        };
+        const idxWspd = idxOf('WSPD', 6);
+        const idxWvht = idxOf('WVHT', 8);
+        const idxDpd = idxOf('DPD', 9);
+        const idxPres = idxOf('PRES', 12);
+        const idxWtmp = idxOf('WTMP', 14);
+        const dataLines = rawLines.filter((l) => !l.startsWith('#')).slice(0, 12);
+        if (!dataLines.length) return null;
+        const numAt = (parts, idx) => {
+          if (idx < 0 || idx >= parts.length) return null;
           const v = Number(parts[idx]);
           return (Number.isFinite(v) && v < 900) ? v : null;
         };
-        return {
-          wvhtM: num(8),
-          dpdSec: num(9),
-          presHpa: num(12),
-          wtmpC: num(14)
-        };
+        const firstParts = dataLines[0].trim().split(/\s+/);
+        let wvhtM = numAt(firstParts, idxWvht);
+        let dpdSec = numAt(firstParts, idxDpd);
+        let presHpa = numAt(firstParts, idxPres);
+        let wtmpC = numAt(firstParts, idxWtmp);
+        let wspdMs = numAt(firstParts, idxWspd);
+        let sampleAge = 'NOW';
+        for (let i = 1; i < dataLines.length && (wvhtM === null || presHpa === null || wtmpC === null); i++) {
+          const parts = dataLines[i].trim().split(/\s+/);
+          if (wvhtM === null) { const v = numAt(parts, idxWvht); if (v !== null) { wvhtM = v; sampleAge = `-${i}`; } }
+          if (presHpa === null) { const v = numAt(parts, idxPres); if (v !== null) presHpa = v; }
+          if (wtmpC === null) { const v = numAt(parts, idxWtmp); if (v !== null) wtmpC = v; }
+          if (wspdMs === null) { const v = numAt(parts, idxWspd); if (v !== null) wspdMs = v; }
+        }
+        return { wvhtM, dpdSec, presHpa, wtmpC, wspdMs, sampleAge, rowCount: dataLines.length };
       }
 
       async function pollLiveSolar(force = false) {
@@ -3057,9 +3078,13 @@
             if (!res.ok) continue;
             const txt = await res.text();
             const parsed = parseNdbcLatestText(txt);
-            if (!parsed || (parsed.wvhtM === null && parsed.presHpa === null && parsed.wtmpC === null)) continue;
+            if (!parsed || (parsed.wvhtM === null && parsed.presHpa === null && parsed.wtmpC === null && parsed.wspdMs === null)) continue;
             liveBuoy.wvhtM = parsed.wvhtM;
             liveBuoy.presHpa = parsed.presHpa;
+            liveBuoy.wtmpC = parsed.wtmpC;
+            liveBuoy.wspdMs = parsed.wspdMs;
+            liveBuoy.sampleAge = parsed.sampleAge || 'NOW';
+            liveBuoy.rowCount = parsed.rowCount || 0;
             liveBuoy.source = cand.src;
             liveBuoy.status = 'LIVE';
             liveBuoy.fetchedAt = now;
@@ -5282,7 +5307,7 @@
         const airMode = getAirspaceModeLabel();
         const headRight = (key, fb) => pillHtml(key, fb);
         if (rEl) rEl.innerHTML = `<div class="diag-head"><span>RAINVIEWER</span>${headRight('radar', liveRadar.status, 'radar')}</div><div>STATUS: ${liveRadar.status}</div><div>FRAMES: ${liveRadar.frames.length} · ${liveRadar.sourceMode}</div><div>AGE: ${formatAgeMin(liveRadar.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.radar)}</div>`;
-        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}${sim.lastAirError ? ` · ${sim.lastAirError}` : ''}</div><div>TRACKS: ${sim.liveFlights.length}</div><div>POLL: ${formatPollAgo(diagLastRefreshAt.airspace)}</div>`;
+        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}${sim.lastAirError ? ` · ${sim.lastAirError}` : ''}</div><div>${sim.lastAirDetail ? `DETAIL: ${sim.lastAirDetail}` : `TRACKS: ${sim.liveFlights.length}`}</div><div>POLL: ${formatPollAgo(diagLastRefreshAt.airspace)}</div>`;
         if (oEl) oEl.innerHTML = `<div class="diag-head"><span>ORBIT / ISS</span>${headRight('orbit', liveOrbit.status, 'orbit')}</div><div>STATUS: ${liveOrbit.status}</div><div>TRACKS: ${liveOrbit.tracks.size}</div><div>AGE: ${formatAgeMin(liveOrbit.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.orbit)}</div>`;
         if (sEl) sEl.innerHTML = `<div class="diag-head"><span>NOAA SOLAR</span>${headRight('solar', liveSolar.status, 'solar')}</div><div>STATUS: ${liveSolar.status}${liveSolar.error ? ` (${liveSolar.error})` : ''}</div><div>KP: ${Number.isFinite(liveSolar.kp) ? liveSolar.kp.toFixed(1) : '--'}</div><div>AGE: ${formatAgeMin(liveSolar.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.solar)}</div>`;
         if (qEl) qEl.innerHTML = `<div class="diag-head"><span>USGS SEISMIC</span>${headRight('seismic', liveSeismic.status, 'seismic')}</div><div>STATUS: ${liveSeismic.status}${liveSeismic.error ? ` (${liveSeismic.error})` : ''}</div><div>M2.5+: ${liveSeismic.count}${liveSeismic.maxMag !== null ? ` (MAX M${liveSeismic.maxMag.toFixed(1)})` : ''}</div><div>AGE: ${formatAgeMin(liveSeismic.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.seismic)}</div>`;
@@ -5297,7 +5322,13 @@
         if (buEl) {
           const wv = Number.isFinite(liveBuoy.wvhtM) ? liveBuoy.wvhtM.toFixed(1) + 'm' : '--';
           const pr = Number.isFinite(liveBuoy.presHpa) ? Math.round(liveBuoy.presHpa) + 'hPa' : '--';
-          buEl.innerHTML = `<div class="diag-head"><span>NDBC BUOY</span>${headRight('buoy', liveBuoy.status, 'buoy')}</div><div>${liveBuoy.stationId ? liveBuoy.stationId + ' · ' + liveBuoy.name : '--'}${liveBuoy.distKm !== null ? ' (' + liveBuoy.distKm + 'km)' : ''}</div><div>WVHT: ${wv} · PRES: ${pr}</div><div>AGE: ${formatAgeMin(liveBuoy.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.buoy)}</div>`;
+          const wt = Number.isFinite(liveBuoy.wtmpC) ? liveBuoy.wtmpC.toFixed(1) + 'C' : '--';
+          const ws = Number.isFinite(liveBuoy.wspdMs) ? liveBuoy.wspdMs.toFixed(1) + 'm/s' : '--';
+          const extra = (wv === '--' && pr === '--')
+            ? `WTMP: ${wt} · WSPD: ${ws}`
+            : `WVHT: ${wv} · PRES: ${pr}`;
+          const srcTag = liveBuoy.rowCount ? ` · ${liveBuoy.source} ${liveBuoy.rowCount}R` : '';
+          buEl.innerHTML = `<div class="diag-head"><span>NDBC BUOY</span>${headRight('buoy', liveBuoy.status, 'buoy')}</div><div>${liveBuoy.stationId ? liveBuoy.stationId + ' · ' + liveBuoy.name : '--'}${liveBuoy.distKm !== null ? ' (' + liveBuoy.distKm + 'km)' : ''}</div><div>${extra}${srcTag}</div><div>AGE: ${formatAgeMin(liveBuoy.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.buoy)}</div>`;
         }
       }
       async function refreshSingleDiagFeed(feed) {
