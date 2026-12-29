@@ -591,7 +591,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.115';
+      const APP_VERSION = 'v1.118';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2435,8 +2435,11 @@
         }
 
         airspaceBackoffUntil = Date.now() + 240 * 1000;
-        sim.liveFlights = [];
-        sim.flightSource = 'OFFLINE';
+        if (!sim.liveFlights.length) {
+          sim.flightSource = 'OFFLINE';
+        } else if (sim.flightSource === 'LIVE') {
+          sim.flightSource = 'CACHED';
+        }
         markDiagPolled('airspace', Date.now());
         if (sim.mode === 'AIRSPACE_RADAR' && nowMs - lastAirspacePingLogAt >= 14000) {
           lastAirspacePingLogAt = nowMs;
@@ -2964,10 +2967,34 @@
         if (document.hidden && !opts.force) return;
         if (mode === 'INITIAL_BOOT') {
           const bootOpts = { ...opts, isBoot: true };
-          pollWithSceneCooldown('weather', () => pollWeatherForActiveLocation({ forceRadar: false }), bootOpts);
-          pollWithSceneCooldown('solar', () => pollLiveSolar(false), bootOpts);
-          pollWithSceneCooldown('seismic', () => pollLiveSeismic(false), bootOpts);
-          pollWithSceneCooldown('chrono', () => pollLiveChrono(false), bootOpts);
+          const checks = [
+            ['WX', 'weather', () => pollWeatherForActiveLocation({ forceRadar: false }), () => `${sim.liveWx.tempF}F ${sim.liveWx.condition}`],
+            ['RADAR', 'radar', () => pollLiveRadarTiles(false), () => `${liveRadar.status} (${liveRadar.frames.length}F)`],
+            ['AIR', 'airspace', () => pollOverheadAirspace(false), () => `${getAirspaceModeLabel()} (${sim.liveFlights.length}T)`],
+            ['ORBIT', 'orbit', () => pollLiveOrbitTelemetry(false), () => `${liveOrbit.status} (${liveOrbit.tracks.size}T)`],
+            ['SOLAR', 'solar', () => pollLiveSolar(false), () => `${liveSolar.status}${Number.isFinite(liveSolar.kp) ? ` KP ${liveSolar.kp.toFixed(1)}` : ''}`],
+            ['SEIS', 'seismic', () => pollLiveSeismic(false), () => `${liveSeismic.status} (${liveSeismic.count})`],
+            ['NWS', 'nws', () => pollLiveNwsAlerts(false), () => `${liveNwsAlerts.status} (${liveNwsAlerts.count})`],
+            ['SWPC', 'swpc', () => pollLiveSwpcWind(false), () => `${liveSwpcWind.status}${Number.isFinite(liveSwpcWind.speedKmS) ? ` ${Math.round(liveSwpcWind.speedKmS)}km/s` : ''}`],
+            ['CLK', 'chrono', () => pollLiveChrono(false), () => `${liveChrono.status}${Number.isFinite(liveChrono.offsetMs) ? ` ${liveChrono.offsetMs}ms` : ''}`],
+            ['LL2', 'launch', () => pollLiveLaunch(false), () => `${liveLaunch.status}${liveLaunch.name ? ` ${liveLaunch.name}` : ''}`],
+            ['BUOY', 'buoy', () => pollLiveBuoy(false), () => `${liveBuoy.status}${liveBuoy.stationId ? ` ${liveBuoy.stationId}` : ''}`]
+          ];
+          Promise.allSettled(
+            checks.map(([tag, key, fn, fmt]) =>
+              pollWithSceneCooldown(key, fn, bootOpts)
+                .then(() => {
+                  const detail = fmt();
+                  const isErr = /ERR|OFFLINE|NO LOC|FALLBACK/i.test(detail);
+                  sim.logLines.push({ ts: nowStamp(), tag: 'BOOT', text: `API CHK ${tag}: ${detail}`, color: isErr ? '#ffbe3b' : '#4dff5e' });
+                  if (sim.logLines.length > 44) sim.logLines.shift();
+                })
+                .catch(() => {
+                  sim.logLines.push({ ts: nowStamp(), tag: 'BOOT', text: `API CHK ${tag}: ERR`, color: '#ff5544' });
+                  if (sim.logLines.length > 44) sim.logLines.shift();
+                })
+            )
+          );
           return;
         }
         if (mode === 'NWS_BUCKHALL') {
@@ -3133,13 +3160,13 @@
         const workerBase = (openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl)
           ? String(openSkyConfig.workerUrl).trim().replace(/\/+$/, '')
           : '';
-        const candidates = [
-          { url: directUrl, src: 'NDBC' },
-          ...(workerBase ? [{ url: `${workerBase}?buoy=${encodeURIComponent(buoy.id)}`, src: 'PROXY' }] : [])
-        ];
+        const reqHeaders = (openSkyConfig && openSkyConfig.apiKey) ? { 'X-OpenSky-Key': openSkyConfig.apiKey } : {};
+        const candidates = workerBase
+          ? [{ url: `${workerBase}?buoy=${encodeURIComponent(buoy.id)}`, src: 'PROXY', headers: reqHeaders }]
+          : [{ url: directUrl, src: 'NDBC', headers: {} }];
         for (const cand of candidates) {
           try {
-            const res = await fetch(cand.url, { cache: 'no-store' });
+            const res = await fetch(cand.url, { cache: 'no-store', headers: cand.headers });
             if (!res.ok) continue;
             const txt = await res.text();
             const parsed = parseNdbcLatestText(txt);
@@ -3814,9 +3841,6 @@
       setupGeolocationPermissionListener();
       restoreBootApiCache();
       triggerSceneFeeds('INITIAL_BOOT');
-      setTimeout(() => {
-        if (!document.hidden) pollWithSceneCooldown('airspace', () => pollOverheadAirspace(false), { isBoot: true });
-      }, 1500);
       setMode('INITIAL_BOOT', { silent: true });
       triggerCrtPowerOn(1100);
       syncTelemetryStatusLog('INIT', { force: true });
@@ -5376,7 +5400,7 @@
         const airMode = getAirspaceModeLabel();
         const headRight = (key, fb) => pillHtml(key, fb);
         if (rEl) rEl.innerHTML = `<div class="diag-head"><span>RAINVIEWER</span>${headRight('radar', liveRadar.status, 'radar')}</div><div>STATUS: ${liveRadar.status}</div><div>FRAMES: ${liveRadar.frames.length} · ${liveRadar.sourceMode}</div><div>AGE: ${formatAgeMin(liveRadar.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.radar)}</div>`;
-        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}</div><div>TRACKS: ${sim.liveFlights.length}</div><div>POLL: ${formatPollAgo(diagLastRefreshAt.airspace)}</div>`;
+        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}${sim.lastAirError ? ` · ${sim.lastAirError}` : ''}</div><div>TRACKS: ${sim.liveFlights.length}</div><div>POLL: ${formatPollAgo(diagLastRefreshAt.airspace)}</div>`;
         if (oEl) oEl.innerHTML = `<div class="diag-head"><span>ORBIT / ISS</span>${headRight('orbit', liveOrbit.status, 'orbit')}</div><div>STATUS: ${liveOrbit.status}</div><div>TRACKS: ${liveOrbit.tracks.size}</div><div>AGE: ${formatAgeMin(liveOrbit.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.orbit)}</div>`;
         if (sEl) sEl.innerHTML = `<div class="diag-head"><span>NOAA SOLAR</span>${headRight('solar', liveSolar.status, 'solar')}</div><div>STATUS: ${liveSolar.status}${liveSolar.error ? ` (${liveSolar.error})` : ''}</div><div>KP: ${Number.isFinite(liveSolar.kp) ? liveSolar.kp.toFixed(1) : '--'}</div><div>AGE: ${formatAgeMin(liveSolar.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.solar)}</div>`;
         if (qEl) qEl.innerHTML = `<div class="diag-head"><span>USGS SEISMIC</span>${headRight('seismic', liveSeismic.status, 'seismic')}</div><div>STATUS: ${liveSeismic.status}${liveSeismic.error ? ` (${liveSeismic.error})` : ''}</div><div>M2.5+: ${liveSeismic.count}${liveSeismic.maxMag !== null ? ` (MAX M${liveSeismic.maxMag.toFixed(1)})` : ''}</div><div>AGE: ${formatAgeMin(liveSeismic.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.seismic)}</div>`;
