@@ -591,7 +591,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.120';
+      const APP_VERSION = 'v1.121';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const C64_GAME_DURATION_MS = 15000;
@@ -2244,6 +2244,7 @@
 
       function getAirspaceModeLabel() {
         if (sim.flightSource === 'LIVE') return 'LIVE';
+        if (sim.flightSource === 'STALE') return 'STALE';
         if (sim.flightSource === 'EMPTY') return 'NO TRAFFIC';
         return 'OFFLINE';
       }
@@ -2293,14 +2294,15 @@
             throw e;
           }
           const normalized = normalizeOpenSkyStates(data && data.states);
-          sim.lastAirError = '';
+          const isStale = !!(data && data.stale);
+          sim.lastAirError = isStale ? 'STALE CACHE' : '';
           sim.lastAirDetail = '';
           airspaceBackoffUntil = 0;
           sim.flightCacheUpdatedAt = Date.now();
           markDiagPolled('airspace', sim.flightCacheUpdatedAt);
           if (normalized.length) {
             sim.liveFlights = normalized;
-            sim.flightSource = 'LIVE';
+            sim.flightSource = isStale ? 'STALE' : 'LIVE';
           } else {
             sim.liveFlights = [];
             sim.flightSource = 'EMPTY';
@@ -5292,7 +5294,7 @@
         const st = diagRefreshState[key];
         if (st === 'REFRESHING') return `<button type="button" class="diag-pill refreshing" data-diag-feed="${key}" title="Refreshing...">REFRESHING...</button>`;
         if (st) {
-          const isErr = /ERR|OFFLINE|NO LOC|FALLBACK/i.test(st);
+          const isErr = /ERR|OFFLINE|NO LOC|FALLBACK|STALE/i.test(st);
           return `<button type="button" class="diag-pill ${isErr ? 'err' : 'ok'}" data-diag-feed="${key}" title="Click to refresh">${st}</button>`;
         }
         return `<button type="button" class="diag-pill ${fallbackCls}" data-diag-feed="${key}" title="Click to refresh">${fallbackText}</button>`;
@@ -5307,7 +5309,7 @@
         const airMode = getAirspaceModeLabel();
         const headRight = (key, fb) => pillHtml(key, fb);
         if (rEl) rEl.innerHTML = `<div class="diag-head"><span>RAINVIEWER</span>${headRight('radar', liveRadar.status, 'radar')}</div><div>STATUS: ${liveRadar.status}</div><div>FRAMES: ${liveRadar.frames.length} · ${liveRadar.sourceMode}</div><div>AGE: ${formatAgeMin(liveRadar.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.radar)}</div>`;
-        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}${sim.lastAirError ? ` · ${sim.lastAirError}` : ''}</div><div>${sim.lastAirDetail ? `DETAIL: ${sim.lastAirDetail}` : `TRACKS: ${sim.liveFlights.length}`}</div><div>POLL: ${formatPollAgo(diagLastRefreshAt.airspace)}</div>`;
+        if (aEl) aEl.innerHTML = `<div class="diag-head"><span>AIRSPACE</span>${headRight('airspace', airMode, 'airspace')}</div><div>MODE: ${airMode}${sim.lastAirError && sim.flightSource !== 'STALE' ? ` · ${sim.lastAirError}` : ''}</div><div>${sim.lastAirDetail ? `DETAIL: ${sim.lastAirDetail}` : `TRACKS: ${sim.liveFlights.length}${sim.flightSource === 'STALE' ? ` · AGE ${formatAgeMin(sim.flightCacheUpdatedAt)}` : ''}`}</div><div>POLL: ${formatPollAgo(diagLastRefreshAt.airspace)}</div>`;
         if (oEl) oEl.innerHTML = `<div class="diag-head"><span>ORBIT / ISS</span>${headRight('orbit', liveOrbit.status, 'orbit')}</div><div>STATUS: ${liveOrbit.status}</div><div>TRACKS: ${liveOrbit.tracks.size}</div><div>AGE: ${formatAgeMin(liveOrbit.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.orbit)}</div>`;
         if (sEl) sEl.innerHTML = `<div class="diag-head"><span>NOAA SOLAR</span>${headRight('solar', liveSolar.status, 'solar')}</div><div>STATUS: ${liveSolar.status}${liveSolar.error ? ` (${liveSolar.error})` : ''}</div><div>KP: ${Number.isFinite(liveSolar.kp) ? liveSolar.kp.toFixed(1) : '--'}</div><div>AGE: ${formatAgeMin(liveSolar.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.solar)}</div>`;
         if (qEl) qEl.innerHTML = `<div class="diag-head"><span>USGS SEISMIC</span>${headRight('seismic', liveSeismic.status, 'seismic')}</div><div>STATUS: ${liveSeismic.status}${liveSeismic.error ? ` (${liveSeismic.error})` : ''}</div><div>M2.5+: ${liveSeismic.count}${liveSeismic.maxMag !== null ? ` (MAX M${liveSeismic.maxMag.toFixed(1)})` : ''}</div><div>AGE: ${formatAgeMin(liveSeismic.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.seismic)}</div>`;
@@ -5324,11 +5326,10 @@
           const pr = Number.isFinite(liveBuoy.presHpa) ? Math.round(liveBuoy.presHpa) + 'hPa' : '--';
           const wt = Number.isFinite(liveBuoy.wtmpC) ? liveBuoy.wtmpC.toFixed(1) + 'C' : '--';
           const ws = Number.isFinite(liveBuoy.wspdMs) ? liveBuoy.wspdMs.toFixed(1) + 'm/s' : '--';
-          const extra = (wv === '--' && pr === '--')
-            ? `WTMP: ${wt} · WSPD: ${ws}`
-            : `WVHT: ${wv} · PRES: ${pr}`;
-          const srcTag = liveBuoy.rowCount ? ` · ${liveBuoy.source} ${liveBuoy.rowCount}R` : '';
-          buEl.innerHTML = `<div class="diag-head"><span>NDBC BUOY</span>${headRight('buoy', liveBuoy.status, 'buoy')}</div><div>${liveBuoy.stationId ? liveBuoy.stationId + ' · ' + liveBuoy.name : '--'}${liveBuoy.distKm !== null ? ' (' + liveBuoy.distKm + 'km)' : ''}</div><div>${extra}${srcTag}</div><div>AGE: ${formatAgeMin(liveBuoy.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.buoy)}</div>`;
+          const primary = `WVHT: ${wv} · PRES: ${pr}`;
+          const secondary = (wv === '--' && pr === '--') ? ` (${wt} · ${ws})` : '';
+          const srcTag = liveBuoy.source && liveBuoy.source !== 'NONE' ? ` · ${liveBuoy.source}` : '';
+          buEl.innerHTML = `<div class="diag-head"><span>NDBC BUOY</span>${headRight('buoy', liveBuoy.status, 'buoy')}</div><div>${liveBuoy.stationId ? liveBuoy.stationId + ' · ' + liveBuoy.name : '--'}${liveBuoy.distKm !== null ? ' (' + liveBuoy.distKm + 'km)' : ''}</div><div>${primary}${secondary}${srcTag}</div><div>AGE: ${formatAgeMin(liveBuoy.fetchedAt)} · POLL: ${formatPollAgo(diagLastRefreshAt.buoy)}</div>`;
         }
       }
       async function refreshSingleDiagFeed(feed) {
