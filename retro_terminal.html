@@ -499,11 +499,14 @@
           <span class="section-label">LOCATION (GPS FIRST, ZIP FALLBACK / DEFAULT)</span>
         </div>
         <div class="toggle-row" style="justify-content: space-between; flex-wrap: wrap; gap: 10px;">
-          <label for="cfg-gps-enabled" style="display:flex;align-items:center;gap:8px;cursor:pointer;flex-shrink:0;">
-            <input type="checkbox" id="cfg-gps-enabled" checked />
-            <span>GPS / LOCATION ENABLED</span>
-          </label>
-          <div class="zip-wrap" style="flex: 1 1 360px; justify-content: flex-end;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <label for="cfg-gps-enabled" style="display:flex;align-items:center;gap:8px;cursor:pointer;flex-shrink:0;">
+              <input type="checkbox" id="cfg-gps-enabled" checked />
+              <span>GPS / LOCATION ENABLED</span>
+            </label>
+            <span class="zip-verify-label" id="cfg-gps-coords" style="opacity:0.85;">--</span>
+          </div>
+          <div class="zip-wrap" style="flex: 1 1 320px; justify-content: flex-end;">
             <input id="cfg-zip-code" type="text" class="game-name-input zip-input" maxlength="10" placeholder="ZIP (e.g. 20112)" autocomplete="off" />
             <span class="zip-verify-label" id="cfg-zip-preview">TYPE TO SEARCH</span>
             <div class="zip-matches" id="cfg-zip-matches" role="listbox"></div>
@@ -588,7 +591,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.108';
+      const APP_VERSION = 'v1.109';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -1160,7 +1163,7 @@
           const city = String(place['place name'] || '').toUpperCase(), state = String(place['state abbreviation'] || '').toUpperCase();
           const lat = Number(place.latitude), lon = Number(place.longitude);
           if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-          return { zip: cleanZip, placeName: `${city}${state ? `, ${state}` : ''}`, label: `ZIP ${cleanZip} // ${city}${state ? `, ${state}` : ''}`, lat, lon };
+          return { zip: cleanZip, placeName: `${city}${state ? `, ${state}` : ''}`, label: `${city}${state ? `, ${state}` : ''}`, lat, lon };
         } catch (_) { return null; }
       }
 
@@ -1176,7 +1179,7 @@
             const data = await res.json();
             const hit = data && Array.isArray(data.results) && data.results[0];
             if (hit && typeof hit.latitude === 'number' && typeof hit.longitude === 'number') {
-              return { lat: hit.latitude, lon: hit.longitude, label: `ZIP ${cleanZip}${hit.name ? ` // ${String(hit.name).toUpperCase()}` : ''}` };
+              return { lat: hit.latitude, lon: hit.longitude, label: hit.name ? String(hit.name).toUpperCase() : cleanZip };
             }
           }
         } catch (_) {}
@@ -5065,6 +5068,17 @@
       let draftGames = [], draftVerifyPills = [], zipSearchTimer = null, zipSearchSeq = 0, settingsOpenSeq = 0;
       function hideZipMatches() { zipMatchesEl.classList.remove('open'); zipMatchesEl.innerHTML = ''; }
 
+      function syncGpsCoordsReadout() {
+        const el = document.getElementById('cfg-gps-coords');
+        if (!el) return;
+        const lat = Number(locationConfig.lat);
+        const lon = Number(locationConfig.lon);
+        const coords = (Number.isFinite(lat) && Number.isFinite(lon))
+          ? `${lat.toFixed(4)}, ${lon.toFixed(4)}`
+          : '--';
+        const status = locationConfig.gpsEnabled === false ? 'OFF' : (locationConfig.status || 'LOCKED');
+        el.textContent = `(${coords} · ${status})`;
+      }
       async function verifyZipPreview(rawZip, openSeq) {
         const q = String(rawZip || '').trim();
         zipPreviewEl.classList.remove('error');
@@ -5085,7 +5099,7 @@
         zipMatchesEl.innerHTML = '';
         results.forEach((item) => {
           const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'zip-match-item'; btn.textContent = `${item.label} · ${item.lat.toFixed(2)}, ${item.lon.toFixed(2)}`;
-          btn.addEventListener('click', () => { locationConfig.zip = q; locationConfig.lat = item.lat; locationConfig.lon = item.lon; locationConfig.label = `ZIP ${q} // ${item.label}`; zipPreviewEl.classList.remove('error'); zipPreviewEl.textContent = locationConfig.label; hideZipMatches(); });
+          btn.addEventListener('click', () => { locationConfig.zip = q; locationConfig.lat = item.lat; locationConfig.lon = item.lon; locationConfig.label = item.label; zipPreviewEl.classList.remove('error'); zipPreviewEl.textContent = locationConfig.label; hideZipMatches(); });
           zipMatchesEl.appendChild(btn);
         });
         zipMatchesEl.classList.toggle('open', results.length > 0);
@@ -5093,7 +5107,7 @@
           if (results.length) {
             const item = results[0];
             zipPreviewEl.classList.remove('error');
-            zipPreviewEl.textContent = `ZIP ${q} // ${item.label} · ${item.lat.toFixed(2)}, ${item.lon.toFixed(2)}`;
+            zipPreviewEl.textContent = `${item.label} · ${item.lat.toFixed(2)}, ${item.lon.toFixed(2)}`;
           } else { zipPreviewEl.textContent = 'ZIP NOT FOUND'; zipPreviewEl.classList.add('error'); }
         }
       }
@@ -5243,6 +5257,7 @@
             if (parsed.location) locationConfig = normalizeLocationConfig(parsed.location);
             if (parsed.c64Games) { gameConfigs = normalizeGameConfigs(parsed.c64Games); draftGames = structuredClone(gameConfigs); }
             saveTerminalState();
+        syncGpsCoordsReadout();
             renderGameRows();
             renderLiveFeedDiagnostics();
             settingsStatusEl.textContent = 'Imported config JSON and saved.';
@@ -5272,6 +5287,7 @@
         sfxToggleEl.checked = !!sfxEnabled;
         radarTimestampToggleEl.checked = cal.radarTimestampEnabled !== false;
         gpsEnabledEl.checked = locationConfig.gpsEnabled !== false;
+        syncGpsCoordsReadout();
         if (airspaceSimToggleEl) airspaceSimToggleEl.checked = !!locationConfig.simulateAirspace;
         zipCodeEl.value = locationConfig.zip || '';
         sceneOverrideEl.value = '';
@@ -5333,6 +5349,7 @@
         locationConfig.zip = zipCodeEl.value.trim();
         gameConfigs = draftGames.filter((g) => g.name.trim());
         saveTerminalState();
+        syncGpsCoordsReadout();
         setUnsavedBadge(false);
         syncTelemetryStatusLog('CFG');
         if (prevSfx !== nextSfx) pushLog(`SOUND F/X -> ${nextSfx ? 'ON' : 'OFF'}`, '#5ce8ff', 'HW');
