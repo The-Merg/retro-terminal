@@ -591,7 +591,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.109';
+      const APP_VERSION = 'v1.112';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const FLIGHT_CACHE_KEY = 'retro_terminal_flights_cache_v1';
@@ -2206,7 +2206,6 @@
           }
         }
       }
-      setInterval(() => { if (!document.hidden) pollLiveRadarTiles(false); }, 10 * 60 * 1000);
 
       function buildStormCellsFromWeather(gustKt, pressureHpa, code) {
         const severe = code >= 95 || gustKt >= 24 || pressureHpa < 1004, count = severe ? 6 : 4, cells = [];
@@ -2479,20 +2478,12 @@
       }
 
       setupGeolocationPermissionListener();
-      pollWeatherForActiveLocation().then(() => {
-        setTimeout(() => { if (!document.hidden) pollOverheadAirspace(false); }, 1200);
-      });
-      setInterval(() => { if (!document.hidden) pollWeatherForActiveLocation(); }, 10 * 60 * 1000);
-      setInterval(() => {
-        if (document.hidden) return;
-        const fastAirPing = sim.mode === 'AIRSPACE_RADAR' && sim.liveFlights.length === 0;
-        if (fastAirPing || !sim.lastAirPingAt || (Date.now() - sim.lastAirPingAt >= 240000)) {
-          pollOverheadAirspace(fastAirPing);
-        }
-        if (sim.mode === 'SUB_SONAR' && (!liveBuoy.lastPingAt || (Date.now() - liveBuoy.lastPingAt >= 20000))) {
-          pollLiveBuoy(liveBuoy.status !== 'LIVE');
-        }
-      }, 20 * 1000);
+      restoreBootApiCache();
+      // Initial warm-up on load (cached fallback + follow-up retries if empty; scene polls use 5m cooldown)
+      triggerSceneFeeds('INITIAL_BOOT');
+      setTimeout(() => {
+        if (!document.hidden) pollWithSceneCooldown('airspace', () => pollOverheadAirspace(false), { isBoot: true });
+      }, 1500);
 
       const WX_SCENARIOS = ['SQUALL LINE APPROACH // DOPPLER VOLUME SWEEP', 'CONVECTIVE CELL CLUSTER // LOCAL SECTOR', 'GUST FRONT PASSAGE // WIND SHEAR ADVISORY', 'RAPID BAROMETRIC DIP // LOW PRESSURE TROUGH', 'WARM SECTOR RAIN BAND // MODERATE dBZ RETURNS', 'ISOLATED THUNDERSTORM CORE // LIGHTNING WATCH', 'POST-FRONTAL GUSTS // CLEARING LINE', 'COASTAL MOISTURE SURGE // LOW CEILING ECHOES'];
       const WX_WRAP_LINES = ['VOLUME SCAN COMPLETE // RADAR ARCHIVED — RESUMING AEGIS-84', 'SWEEP CYCLE FINISHED // LOCAL ECHO BUFFER COMMITTED', 'GUST FRONT WATCH CLOSED // BAROMETRIC TREND LOGGED', 'PRECIPITATION TRACK ARCHIVED // DOPPLER GAIN NOMINAL'];
@@ -2676,7 +2667,6 @@
         }
       }
       pollLiveOrbitTelemetry(true);
-      setInterval(() => { if (!document.hidden) pollLiveOrbitTelemetry(false); }, 120000);
 
       /* ---------------------------------------------------------
          Live Space Weather (NOAA SWPC), Seismic (USGS), & NWS Alerts
@@ -2801,15 +2791,230 @@
         }
       }
 
-      pollLiveSolar(false);
-      pollLiveSeismic(false);
-      setTimeout(() => { if (!document.hidden) pollLiveNwsAlerts(false); }, 1800);
-      setInterval(() => {
-        if (document.hidden) return;
-        pollLiveSolar(false);
-        pollLiveSeismic(false);
-        pollLiveNwsAlerts(false);
-      }, 10 * 60 * 1000);
+      const SCENE_POLL_COOLDOWN_MS = 5 * 60 * 1000;
+      const BOOT_API_CACHE_KEY = 'retro_terminal_boot_api_cache_v1';
+      const BOOT_RETRY_DELAYS_MS = [12000, 35000, 90000];
+      const lastScenePollAt = {
+        radar: 0,
+        weather: 0,
+        airspace: 0,
+        orbit: 0,
+        solar: 0,
+        seismic: 0,
+        nws: 0,
+        swpc: 0,
+        chrono: 0,
+        launch: 0,
+        buoy: 0
+      };
+      const feedHasData = {
+        radar: () => Array.isArray(liveRadar.frames) && liveRadar.frames.length > 0,
+        weather: () => Number.isFinite(sim.liveWx && sim.liveWx.tempF) && (liveRadar.fetchedAt > 0 || sim.liveWx.condition !== 'CLEAR/FAIR' || sim.liveWx.pressureHpa !== 1016),
+        airspace: () => sim.flightSource === 'LIVE' || (Array.isArray(sim.liveFlights) && sim.liveFlights.length > 0),
+        orbit: () => liveOrbit.tracks && liveOrbit.tracks.size > 0,
+        solar: () => Number.isFinite(liveSolar.kp),
+        seismic: () => liveSeismic.status === 'LIVE' || liveSeismic.fetchedAt > 0,
+        nws: () => liveNwsAlerts.status === 'LIVE' || liveNwsAlerts.fetchedAt > 0,
+        swpc: () => Number.isFinite(liveSwpcWind.speedKmS) || Number.isFinite(liveSwpcWind.bzNt),
+        chrono: () => Number.isFinite(liveChrono.offsetMs) || !!liveChrono.utcIso,
+        launch: () => !!liveLaunch.name,
+        buoy: () => liveBuoy.status === 'LIVE' || Number.isFinite(liveBuoy.wvhtM) || Number.isFinite(liveBuoy.presHpa)
+      };
+      const bootRetryTimers = new Map();
+
+      function saveBootApiCache() {
+        Object.keys(feedHasData).forEach((k) => {
+          if (feedHasData[k] && feedHasData[k]()) saveFeedToBootCache(k);
+        });
+      }
+
+      function restoreBootApiCache() {
+        try {
+          const raw = localStorage.getItem(BOOT_API_CACHE_KEY);
+          if (!raw) return;
+          const p = JSON.parse(raw);
+          if (!p || typeof p !== 'object') return;
+          if (p.wx && Number.isFinite(p.wx.tempF)) {
+            sim.liveWx = { ...sim.liveWx, ...p.wx, stormCells: Array.isArray(p.wx.stormCells) ? p.wx.stormCells : [] };
+          }
+          if (p.solar && Number.isFinite(p.solar.kp)) {
+            liveSolar.kp = p.solar.kp; liveSolar.flux = p.solar.flux ?? null; liveSolar.fetchedAt = p.solar.fetchedAt || p.savedAt || 0;
+            if (!liveSolar.status || liveSolar.status === 'IDLE') liveSolar.status = 'CACHED';
+          }
+          if (p.seismic && p.seismic.fetchedAt) {
+            liveSeismic.count = p.seismic.count || 0; liveSeismic.maxMag = p.seismic.maxMag ?? null; liveSeismic.topPlace = p.seismic.topPlace || '';
+            liveSeismic.fetchedAt = p.seismic.fetchedAt;
+            if (!liveSeismic.status || liveSeismic.status === 'IDLE') liveSeismic.status = 'CACHED';
+          }
+          if (p.nws && p.nws.fetchedAt) {
+            liveNwsAlerts.count = p.nws.count || 0; liveNwsAlerts.topEvent = p.nws.topEvent || '';
+            liveNwsAlerts.fetchedAt = p.nws.fetchedAt;
+            if (!liveNwsAlerts.status || liveNwsAlerts.status === 'IDLE') liveNwsAlerts.status = 'CACHED';
+          }
+          if (p.swpc && (Number.isFinite(p.swpc.speedKmS) || Number.isFinite(p.swpc.bzNt))) {
+            liveSwpcWind.speedKmS = p.swpc.speedKmS ?? null; liveSwpcWind.bzNt = p.swpc.bzNt ?? null; liveSwpcWind.density = p.swpc.density ?? null;
+            liveSwpcWind.fetchedAt = p.swpc.fetchedAt || p.savedAt || 0;
+            if (!liveSwpcWind.status || liveSwpcWind.status === 'IDLE') liveSwpcWind.status = 'CACHED';
+          }
+          if (p.chrono && (Number.isFinite(p.chrono.offsetMs) || p.chrono.utcIso)) {
+            liveChrono.offsetMs = p.chrono.offsetMs ?? null; liveChrono.utcIso = p.chrono.utcIso || ''; liveChrono.tz = p.chrono.tz || 'UTC';
+            liveChrono.fetchedAt = p.chrono.fetchedAt || p.savedAt || 0;
+            if (!liveChrono.status || liveChrono.status === 'IDLE') liveChrono.status = 'CACHED';
+          }
+          if (p.launch && p.launch.name) {
+            liveLaunch.name = p.launch.name; liveLaunch.pad = p.launch.pad || ''; liveLaunch.netIso = p.launch.netIso || ''; liveLaunch.tMinusSec = p.launch.tMinusSec ?? null;
+            liveLaunch.fetchedAt = p.launch.fetchedAt || p.savedAt || 0;
+            if (!liveLaunch.status || liveLaunch.status === 'IDLE') liveLaunch.status = 'CACHED';
+          }
+          if (p.buoy && p.buoy.stationId) {
+            Object.assign(liveBuoy, p.buoy);
+            if (!liveBuoy.status || liveBuoy.status === 'IDLE') liveBuoy.status = 'CACHED';
+          }
+          if (Array.isArray(p.orbit) && p.orbit.length && !liveOrbit.tracks.size) {
+            p.orbit.forEach(([id, tr]) => liveOrbit.tracks.set(Number(id), tr));
+            liveOrbit.fetchedAt = p.savedAt || Date.now();
+            if (!liveOrbit.status || liveOrbit.status === 'IDLE') liveOrbit.status = 'CACHED';
+          }
+        } catch (_) {}
+      }
+
+      function scheduleBootRetry(key, fn, attempt = 0) {
+        if (attempt >= BOOT_RETRY_DELAYS_MS.length) return;
+        const existing = bootRetryTimers.get(key);
+        if (existing) clearTimeout(existing);
+        const delay = BOOT_RETRY_DELAYS_MS[attempt];
+        const timer = setTimeout(async () => {
+          bootRetryTimers.delete(key);
+          if (document.hidden) return;
+          const checker = feedHasData[key];
+          if (checker && checker()) return;
+          lastScenePollAt[key] = Date.now();
+          await Promise.resolve().then(() => fn(true));
+          saveBootApiCache();
+          if (checker && !checker()) {
+            scheduleBootRetry(key, fn, attempt + 1);
+          }
+        }, delay);
+        bootRetryTimers.set(key, timer);
+      }
+
+      function loadBootCachePayload() {
+        try {
+          const raw = localStorage.getItem(BOOT_API_CACHE_KEY);
+          const p = raw ? JSON.parse(raw) : null;
+          return (p && typeof p === 'object') ? p : {};
+        } catch (_) {
+          return {};
+        }
+      }
+
+      function writeBootCachePayload(payload) {
+        try {
+          localStorage.setItem(BOOT_API_CACHE_KEY, JSON.stringify({ ...payload, savedAt: Date.now() }));
+        } catch (_) {}
+      }
+
+      function saveFeedToBootCache(key) {
+        const payload = loadBootCachePayload();
+        const now = Date.now();
+        if (key === 'weather' && sim.liveWx && Number.isFinite(sim.liveWx.tempF)) {
+          payload.wx = { ...sim.liveWx, stormCells: Array.isArray(sim.liveWx.stormCells) ? sim.liveWx.stormCells : [] };
+        } else if (key === 'solar' && Number.isFinite(liveSolar.kp)) {
+          payload.solar = { kp: liveSolar.kp, flux: liveSolar.flux, fetchedAt: liveSolar.fetchedAt || now };
+        } else if (key === 'seismic' && (liveSeismic.status === 'LIVE' || liveSeismic.fetchedAt)) {
+          payload.seismic = { count: liveSeismic.count, maxMag: liveSeismic.maxMag, topPlace: liveSeismic.topPlace, fetchedAt: liveSeismic.fetchedAt || now };
+        } else if (key === 'nws' && (liveNwsAlerts.status === 'LIVE' || liveNwsAlerts.fetchedAt)) {
+          payload.nws = { count: liveNwsAlerts.count, topEvent: liveNwsAlerts.topEvent, fetchedAt: liveNwsAlerts.fetchedAt || now };
+        } else if (key === 'swpc' && (Number.isFinite(liveSwpcWind.speedKmS) || Number.isFinite(liveSwpcWind.bzNt))) {
+          payload.swpc = { speedKmS: liveSwpcWind.speedKmS, bzNt: liveSwpcWind.bzNt, density: liveSwpcWind.density, fetchedAt: liveSwpcWind.fetchedAt || now };
+        } else if (key === 'chrono' && (Number.isFinite(liveChrono.offsetMs) || liveChrono.utcIso)) {
+          payload.chrono = { offsetMs: liveChrono.offsetMs, utcIso: liveChrono.utcIso, tz: liveChrono.tz, fetchedAt: liveChrono.fetchedAt || now };
+        } else if (key === 'launch' && liveLaunch.name) {
+          payload.launch = { name: liveLaunch.name, pad: liveLaunch.pad, netIso: liveLaunch.netIso, tMinusSec: liveLaunch.tMinusSec, fetchedAt: liveLaunch.fetchedAt || now };
+        } else if (key === 'buoy' && liveBuoy.stationId && (liveBuoy.status === 'LIVE' || Number.isFinite(liveBuoy.wvhtM) || Number.isFinite(liveBuoy.presHpa))) {
+          payload.buoy = { stationId: liveBuoy.stationId, name: liveBuoy.name, distKm: liveBuoy.distKm, wvhtM: liveBuoy.wvhtM, dpdSec: liveBuoy.dpdSec, wtmpC: liveBuoy.wtmpC, presHpa: liveBuoy.presHpa, fetchedAt: liveBuoy.fetchedAt || now };
+        } else if (key === 'orbit' && liveOrbit.tracks && liveOrbit.tracks.size > 0) {
+          payload.orbit = Array.from(liveOrbit.tracks.entries());
+          payload.orbitFetchedAt = liveOrbit.fetchedAt || now;
+        }
+        writeBootCachePayload(payload);
+      }
+
+      function pollWithSceneCooldown(key, fn, opts = {}) {
+        const force = !!opts.force;
+        const isBoot = !!opts.isBoot;
+        const now = Date.now();
+        const prev = lastScenePollAt[key] || 0;
+        if (!force && prev && (now - prev) < SCENE_POLL_COOLDOWN_MS) {
+          return Promise.resolve(null);
+        }
+        lastScenePollAt[key] = now;
+        const checker = feedHasData[key];
+        return Promise.resolve()
+          .then(() => fn(force))
+          .then((res) => {
+            if (checker && checker()) {
+              saveFeedToBootCache(key);
+            } else if (isBoot && checker) {
+              scheduleBootRetry(key, fn, 0);
+            }
+            return res;
+          })
+          .catch((err) => {
+            restoreBootApiCache();
+            if (isBoot && checker && !checker()) {
+              scheduleBootRetry(key, fn, 0);
+            }
+            throw err;
+          });
+      }
+
+      function triggerSceneFeeds(mode, anomalyTag = '', opts = {}) {
+        if (document.hidden && !opts.force) return;
+        if (mode === 'INITIAL_BOOT') {
+          const bootOpts = { ...opts, isBoot: true };
+          pollWithSceneCooldown('weather', () => pollWeatherForActiveLocation({ forceRadar: false }), bootOpts);
+          pollWithSceneCooldown('solar', () => pollLiveSolar(false), bootOpts);
+          pollWithSceneCooldown('seismic', () => pollLiveSeismic(false), bootOpts);
+          pollWithSceneCooldown('chrono', () => pollLiveChrono(false), bootOpts);
+          return;
+        }
+        if (mode === 'NWS_BUCKHALL') {
+          restoreBootApiCache();
+          pollWithSceneCooldown('weather', () => pollWeatherForActiveLocation({ forceRadar: false }), opts);
+          pollWithSceneCooldown('radar', () => pollLiveRadarTiles(false), opts);
+          pollWithSceneCooldown('nws', () => pollLiveNwsAlerts(false), opts);
+          return;
+        }
+        if (mode === 'AIRSPACE_RADAR') {
+          pollWithSceneCooldown('airspace', () => pollOverheadAirspace(false), opts);
+          return;
+        }
+        if (mode === 'SUB_SONAR') {
+          pollWithSceneCooldown('buoy', () => pollLiveBuoy(false), opts);
+          pollWithSceneCooldown('airspace', () => pollOverheadAirspace(false), opts);
+          return;
+        }
+        if (mode === 'RANGE_HOLD') {
+          pollWithSceneCooldown('launch', () => pollLiveLaunch(false), opts);
+          return;
+        }
+        if (mode === 'ANOMALY') {
+          if (anomalyTag === 'SOLAR') {
+            pollWithSceneCooldown('solar', () => pollLiveSolar(false), opts);
+            pollWithSceneCooldown('swpc', () => pollLiveSwpcWind(false), opts);
+          } else if (anomalyTag === 'SEISMIC') {
+            pollWithSceneCooldown('seismic', () => pollLiveSeismic(false), opts);
+          } else if (anomalyTag === 'ORBIT' || anomalyTag === 'ORBIT-AOS') {
+            pollWithSceneCooldown('orbit', () => pollLiveOrbitTelemetry(false), opts);
+          } else if (anomalyTag === 'CHRONO') {
+            pollWithSceneCooldown('chrono', () => pollLiveChrono(false), opts);
+          } else if (anomalyTag === 'WX-SQUALL') {
+            pollWithSceneCooldown('weather', () => pollWeatherForActiveLocation({ forceRadar: false }), opts);
+            pollWithSceneCooldown('nws', () => pollLiveNwsAlerts(false), opts);
+          }
+        }
+      }
 
 
 
@@ -2976,14 +3181,7 @@
         }
       }
 
-      setTimeout(() => { if (!document.hidden) { pollLiveSwpcWind(false); pollLiveChrono(false); pollLiveLaunch(false); pollLiveBuoy(false); } }, 2400);
-      setInterval(() => {
-        if (document.hidden) return;
-        pollLiveSwpcWind(false);
-        pollLiveChrono(false);
-        pollLiveLaunch(false);
-        pollLiveBuoy(false);
-      }, 10 * 60 * 1000);
+
 
       const TAPE_REELS = [
         'TAPE-01 // DEC-VT84 KERNEL DUMP [OK]',
@@ -3435,7 +3633,7 @@
           sim.typingState = { lines: sub.lines, lineIdx: 0, charIdx: 0, charTimer: 0, charDelay: 46, pauseUntil: 0, holdAtEndMs: 3800, finishedAt: null };
         } else if (newMode === 'NWS_BUCKHALL') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.wxLogLines = [];
-          liveRadar.frameIdx = 0; liveRadar.lastStepAt = performance.now(); pollLiveRadarTiles(false);
+          liveRadar.frameIdx = 0; liveRadar.lastStepAt = performance.now(); triggerSceneFeeds('NWS_BUCKHALL');
           sim.wxWrapLine = WX_WRAP_LINES[pickVariation('wx_wrap', WX_WRAP_LINES.length)];
           sim.activeStory = { title: buildLiveWxTitle(sim.liveWx), clockCode: pickSceneClockCode('NWS_BUCKHALL', null) };
           const initialWxSrc = liveRadar.status === 'READY'
@@ -3481,6 +3679,7 @@
           if (sim.liveFlights.length) {
             sim.liveFlights = assignBogeyFlags(sim.liveFlights);
           }
+          triggerSceneFeeds('AIRSPACE_RADAR');
           const modeTag = getAirspaceModeLabel();
           sim.activeStory = { title: `AIRSPACE [${modeTag}] // ${AIR_SCENARIOS[pickVariation('air', AIR_SCENARIOS.length)]}`, clockCode: pickSceneClockCode('AIRSPACE_RADAR', null) };
           pushLog(`FEED MODE: ${modeTag}`, modeTag === 'LIVE' ? '#4dff5e' : (modeTag === 'SIM' ? '#ffbe3b' : '#5ce8ff'), 'AIR');
@@ -3502,6 +3701,7 @@
         } else if (newMode === 'ANOMALY') {
           if (wasOff) triggerCrtPowerOn(950); sim.modeDurationMs = randomBetweenMs(24000, 180000); sim.logLines = [];
           const sc = opts.forcedTag ? (ANOMALY_SCENARIOS.find((s) => s.tag === opts.forcedTag) || ANOMALY_SCENARIOS[0]) : ANOMALY_SCENARIOS[pickVariation('anom', ANOMALY_SCENARIOS.length)];
+          triggerSceneFeeds('ANOMALY', sc.tag);
           const ev = createAnomalyEventState(sc.tag, sim.modeStartedAt, sim.modeDurationMs);
           sim.anomalyEvent = ev; sim.activeStory = { title: `${sc.tag} EVENT`, clockCode: ev.clockCode };
           sim.ledStates.INTRUSION = sc.tag === 'SEC-OPS';
@@ -3546,7 +3746,7 @@
           sim.activeStory = { title: 'SUB SONAR // HYDROPHONE ARRAY', clockCode: pickSceneClockCode('SUB_SONAR', null) };
           const hasWorker = !!(openSkyConfig && openSkyConfig.connected && openSkyConfig.workerUrl);
           pushLog(`SONAR ARRAY LINK: ${hasWorker ? 'ACTIVE (PROXY)' : 'STANDBY (LOCAL)'}`, '#ffbe3b', 'SONR');
-          pollLiveBuoy(true).then(() => {
+          pollWithSceneCooldown('buoy', () => pollLiveBuoy(true)).then(() => {
             if (sim.mode === 'SUB_SONAR' && liveBuoy.stationId) {
               const wv = Number.isFinite(liveBuoy.wvhtM) ? `${liveBuoy.wvhtM.toFixed(1)}m` : '--';
               const dp = Number.isFinite(liveBuoy.dpdSec) ? `${Math.round(liveBuoy.dpdSec)}s` : '--';
@@ -3578,6 +3778,7 @@
           const startSec = 252 + Math.floor(Math.random() * 180);
           sim.activeStory = { title: 'RANGE HOLD // COUNTDOWN TELEMETRY', clockCode: pickSceneClockCode('RANGE_HOLD', null), tMinusSec: startSec, lastTickAt: performance.now(), holdPhase: false };
           pushLog(`T-${formatTMinus(startSec)} // TERMINAL COUNTDOWN ACTIVE`, '#4dff5e', 'RNG');
+          triggerSceneFeeds('RANGE_HOLD');
           pushLog('POLL: RANGE SAFETY [GO] // WEATHER [GO]', '#4dff5e', 'RNG');
           if (liveLaunch.status === 'LIVE' && liveLaunch.name) {
             pushLog(`LL2 MISSION: ${liveLaunch.name} @ ${liveLaunch.pad}`, '#5ce8ff', 'LL2');
@@ -5215,6 +5416,7 @@
           new Promise((r) => setTimeout(r, 7000))
         ]);
         diagLastRefreshAt[feed] = Date.now();
+        if (feedHasData[feed] && feedHasData[feed]()) saveFeedToBootCache(feed);
         diagRefreshState[feed] = entry[1]();
         renderLiveFeedDiagnostics();
       }
@@ -5237,6 +5439,7 @@
           pollLiveLaunch(true).then(() => { diagLastRefreshAt.launch = Date.now(); diagRefreshState.launch = `DONE · ${liveLaunch.status}`; }),
           pollLiveBuoy(true).then(() => { diagLastRefreshAt.buoy = Date.now(); diagRefreshState.buoy = `DONE · ${liveBuoy.status}`; })
         ]);
+        saveBootApiCache();
         renderLiveFeedDiagnostics();
       });
       function syncActiveScenePill() {
