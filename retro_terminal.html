@@ -469,6 +469,7 @@
               <option value="DEMOSCENE_PLASMA">DEMOSCENE // COPPER BARS</option>
               <option value="SUB_SONAR">SUB SONAR // HYDROPHONE</option>
               <option value="RANGE_HOLD">RANGE HOLD // COUNTDOWN</option>
+              <option value="AUTO_RELOAD">SYSTEM RELOAD (SHUTDOWN + REFRESH)</option>
             </optgroup>
             <optgroup label="Anomalies">
               <option value="ANOMALY:SOLAR">ANOMALY // SOLAR</option>
@@ -551,6 +552,21 @@
             <input type="checkbox" id="cfg-hold-scene" style="accent-color:#4dff5e;width:14px;height:14px;" />
             <span>HOLD CURRENT SCENE</span>
           </label>
+          <label style="display:flex;align-items:center;gap:6px;margin-left:auto;">
+            <span>AUTO-RELOAD:</span>
+            <select id="cfg-auto-reload-hours" class="game-type-select" style="width:auto;padding:3px 6px;">
+              <option value="0">OFF</option>
+              <option value="0.0833">5 MIN (TEST)</option>
+              <option value="0.25">0.25 HR (15m)</option>
+              <option value="0.5">0.5 HR (30m)</option>
+              <option value="1">1 HOUR</option>
+              <option value="2">2 HOURS</option>
+              <option value="4">4 HOURS</option>
+              <option value="6">6 HOURS</option>
+              <option value="12">12 HOURS</option>
+              <option value="24">24 HOURS</option>
+            </select>
+          </label>
           
 
         </div>
@@ -591,7 +607,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.122';
+      const APP_VERSION = 'v1.125';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const C64_GAME_DURATION_MS = 15000;
@@ -652,6 +668,7 @@
         crtScanlines: false,
         sfxEnabled: true,
         radarTimestampEnabled: true,
+        autoReloadHours: 2,
         monitorPowerLed: { x: 1014, y: 965, r: 5, color: '77, 255, 94' },
         gpsLed: { x: 1368, y: 249, r: 9, color: '77, 255, 94' },
         leds: [
@@ -715,6 +732,7 @@
           crtScanlines: typeof p.crtScanlines === 'boolean' ? p.crtScanlines : DEFAULT_CALIBRATION.crtScanlines,
           sfxEnabled: typeof p.sfxEnabled === 'boolean' ? p.sfxEnabled : DEFAULT_CALIBRATION.sfxEnabled,
           radarTimestampEnabled: typeof p.radarTimestampEnabled === 'boolean' ? p.radarTimestampEnabled : DEFAULT_CALIBRATION.radarTimestampEnabled,
+          autoReloadHours: Number.isFinite(Number(p.autoReloadHours)) ? Math.max(0, Math.min(24, Number(p.autoReloadHours))) : DEFAULT_CALIBRATION.autoReloadHours,
           crtQuad: { ...DEFAULT_CALIBRATION.crtQuad, ...(p.crtQuad || {}) },
           crtArcs: { ...DEFAULT_CALIBRATION.crtArcs, ...(p.crtArcs || {}) },
           textSafe: { ...DEFAULT_CALIBRATION.textSafe, ...(p.textSafe || {}) },
@@ -1532,7 +1550,8 @@
         TELETEXT_MAG: ['P101', 'CEFX', 'MAG8', 'TVTX'],
         DEMOSCENE_PLASMA: ['COPR', 'PLSM', 'RSTR', 'DEMO'],
         SUB_SONAR: ['SONR', 'PING', 'HYDR', 'BRNG'],
-        RANGE_HOLD: ['T-00', 'HOLD', 'GO-N', 'RNG-']
+        RANGE_HOLD: ['T-00', 'HOLD', 'GO-N', 'RNG-'],
+        AUTO_RELOAD: ['SHUT', 'DOWN', 'RLOD', 'BOOT']
       };
 
       const MATRIX_ACT_BANKS = {
@@ -3752,6 +3771,54 @@
           sim.modeDurationMs = prof.durationMs + bootHoldMs + 600;
           sim.logLines = [];
           sim.ledStates.BUFFER = true;
+        } else if (newMode === 'AUTO_RELOAD') {
+          if (wasOff) triggerCrtPowerOn(600);
+          sim.powerOff = false;
+          sim.brownoutActive = false;
+          sim.modeDurationMs = 30000;
+          sim.logLines = [];
+          sim.ledStates.BUFFER = true;
+          const collapseVariant = pickCollapseVariant();
+          sim.collapseDurations = { ...COLLAPSE_VARIANTS[collapseVariant].durations };
+          const nowTs = performance.now();
+          const shutdownVariants = [
+            [
+              'SCHEDULED MAINTENANCE // INITIATING SHUTDOWN',
+              'FLUSHING TELEMETRY & CACHE SNAPSHOT...',
+              'SAVING CALIBRATION & LOCATION STATE...',
+              'SHUTTING DOWN SUBSYSTEMS — REBOOTING AEGIS-84...'
+            ],
+            [
+              'WATCHDOG CYCLE // PREPARING SYSTEM SHUTDOWN',
+              'DRAINING RING BUFFERS & CLOSING SOCKETS...',
+              'COMMITTING PERSISTENT CONFIG SNAPSHOT...',
+              'SYSTEM HALT & REBOOT SEQUENCE ENGAGED...'
+            ],
+            [
+              'PERIODIC REFRESH // TERMINAL SHUTDOWN QUEUED',
+              'ARCHIVING LIVE RADAR & SENSOR FRAMES...',
+              'PARKING DEFLECTION & RAIL TELEMETRY...',
+              'POWERING DOWN FOR COLD REBOOT...'
+            ]
+          ];
+          const chosenSteps = shutdownVariants[pickVariation('auto_reload_script', shutdownVariants.length)];
+          sim.activeStory = {
+            title: 'SYSTEM MAINTENANCE // SCHEDULED RELOAD',
+            clockCode: pickSceneClockCode('AUTO_RELOAD', null),
+            steps: chosenSteps,
+            stepIdx: 0,
+            lastStepAt: nowTs,
+            lastLineShownAt: null,
+            postFinalPauseMs: 2500,
+            stepIntervalMs: 1150,
+            collapseStarted: false,
+            collapseVariant,
+            blipTint: 'GREEN',
+            isAutoReload: true
+          };
+          saveBootApiCache();
+          saveTerminalState();
+          pushLog(chosenSteps[0], '#ffbe3b', 'SYS');
         } else {
           if (wasOff) triggerCrtPowerOn(950); sim.activeStory = null; sim.modeDurationMs = randomBetweenMs(3 * 60 * 1000, 9 * 60 * 1000); sim.logLines = [];
           pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
@@ -3775,6 +3842,27 @@
          Step Simulation
       --------------------------------------------------------- */
       function stepSimulation(now, dtSec) {
+        if (sim.mode === 'AUTO_RELOAD' && sim.activeStory && !sim.activeStory.collapseStarted) {
+          const st = sim.activeStory;
+          const steps = st.steps;
+          if (now - st.lastStepAt >= (st.stepIntervalMs || 1150) && st.stepIdx < steps.length - 1) {
+            st.stepIdx++;
+            st.lastStepAt = now;
+            const isFinal = st.stepIdx >= steps.length - 1;
+            if (isFinal && !st.lastLineShownAt) st.lastLineShownAt = now;
+            pushLog(steps[st.stepIdx], isFinal ? '#5ce8ff' : '#ffbe3b', 'SYS');
+            playBlipTone(520 - st.stepIdx * 45, 0.05, 0.03);
+          }
+          if (st.stepIdx >= steps.length - 1) {
+            if (!st.lastLineShownAt) st.lastLineShownAt = st.lastStepAt || now;
+            if (now - st.lastLineShownAt >= (st.postFinalPauseMs || 2500)) {
+              st.collapseStarted = true;
+              sim.collapsePhase = 'HORIZ_LINE';
+              sim.collapseTimer = now;
+              playBlipTone(310, 0.14, 0.05);
+            }
+          }
+        }
         if (sim.mode === 'GRID_PWR' && sim.activeStory && !sim.activeStory.collapseStarted) {
           const steps = sim.activeStory.steps, stepInterval = sim.activeStory.stepIntervalMs || 1450;
           if (now - sim.activeStory.lastStepAt >= stepInterval && sim.activeStory.stepIdx < steps.length - 1) {
@@ -3804,7 +3892,13 @@
           else if (sim.collapsePhase === 'DOT_SHRINK' && el > cd.dotShrink) { sim.collapsePhase = 'DOT_BLIP'; sim.collapseTimer = now; playBlipTone(980, 0.11, 0.055); }
           else if (sim.collapsePhase === 'DOT_BLIP' && el > cd.dotBlip) {
             sim.collapsePhase = 'BLACKOUT'; sim.collapseTimer = now; sim.powerOff = true; sim.brownoutActive = false; sim.amberRain = null; sim.coldBootQueue = null;
-          } else if (sim.collapsePhase === 'BLACKOUT' && el > 2400) {
+          } else if (sim.collapsePhase === 'BLACKOUT' && el > (sim.mode === 'AUTO_RELOAD' ? 900 : 2400)) {
+            if (sim.mode === 'AUTO_RELOAD') {
+              saveBootApiCache();
+              saveTerminalState();
+              location.reload();
+              return;
+            }
             sim.collapsePhase = 'NONE'; sim.powerOff = false; sim.brownoutActive = false; sim.amberRain = null; sim.coldBootQueue = null;
             setMode('INITIAL_BOOT', { silent: true });
             triggerCrtPowerOn(1100);
@@ -5449,6 +5543,7 @@
         syncPersistentFolderUi();
         settingsBackdropEl.classList.add('open');
         const holdEl = document.getElementById('cfg-hold-scene'); if (holdEl) holdEl.checked = !!sim.holdScene;
+        const autoReloadEl = document.getElementById('cfg-auto-reload-hours'); if (autoReloadEl) autoReloadEl.value = String(cal.autoReloadHours ?? 2);
         syncActiveScenePill();
         setUnsavedBadge(false);
         renderLiveFeedDiagnostics();
@@ -5494,6 +5589,7 @@
         const prevSfx = !!sfxEnabled, prevGps = !!locationConfig.gpsEnabled;
         const nextSfx = !!sfxToggleEl.checked, nextGps = !!gpsEnabledEl.checked;
         cal.radarTimestampEnabled = !!radarTimestampToggleEl.checked;
+        const autoReloadEl = document.getElementById('cfg-auto-reload-hours'); if (autoReloadEl) { cal.autoReloadHours = Math.max(0, Math.min(24, Number(autoReloadEl.value) || 0)); resetAutoReloadSchedule(); }
         setSfxEnabled(nextSfx, { skipSave: true });
         locationConfig.gpsEnabled = nextGps;
         locationConfig.zip = zipCodeEl.value.trim();
@@ -5923,6 +6019,27 @@
           }
         }
       });
+
+      let autoReloadDue = false;
+      let autoReloadTimerId = 0;
+      function resetAutoReloadSchedule() {
+        clearTimeout(autoReloadTimerId);
+        autoReloadDue = false;
+        const hrs = Number(cal.autoReloadHours ?? 2);
+        if (hrs > 0) {
+          autoReloadTimerId = setTimeout(() => { autoReloadDue = true; }, hrs * 60 * 60 * 1000);
+        }
+      }
+      resetAutoReloadSchedule();
+      setInterval(() => {
+        if (!autoReloadDue) return;
+        const settingsOpen = settingsBackdropEl && settingsBackdropEl.classList.contains('open');
+        if (settingsOpen || calibrationMode || document.hidden || sim.holdScene) return;
+        if (sim.mode === 'AEGIS_84' && sim.collapsePhase === 'NONE') {
+          autoReloadDue = false;
+          setMode('AUTO_RELOAD');
+        }
+      }, 15 * 1000);
 
       loadPersistedDirHandle().then(() => syncPersistentFolderUi()).catch(() => {});
       tryLoadDefaultBg();
