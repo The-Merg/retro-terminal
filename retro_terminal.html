@@ -607,7 +607,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.125';
+      const APP_VERSION = 'v1.126';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const C64_GAME_DURATION_MS = 15000;
@@ -2923,8 +2923,7 @@
               pollWithSceneCooldown(key, fn, bootOpts)
                 .then(() => {
                   const detail = fmt();
-                  const isErr = /ERR|OFFLINE|NO LOC|FALLBACK/i.test(detail);
-                  sim.logLines.push({ ts: nowStamp(), tag: 'BOOT', text: `API CHK ${tag}: ${detail}`, color: isErr ? '#ffbe3b' : '#4dff5e' });
+                  sim.logLines.push({ ts: nowStamp(), tag: 'BOOT', text: `API CHK ${tag}: ${detail}`, color: '#5ce8ff' });
                   if (sim.logLines.length > 44) sim.logLines.shift();
                 })
                 .catch(() => {
@@ -3821,6 +3820,11 @@
           pushLog(chosenSteps[0], '#ffbe3b', 'SYS');
         } else {
           if (wasOff) triggerCrtPowerOn(950); sim.activeStory = null; sim.modeDurationMs = randomBetweenMs(3 * 60 * 1000, 9 * 60 * 1000); sim.logLines = [];
+          if (Array.isArray(opts.preserveBootLogs) && opts.preserveBootLogs.length) {
+            opts.preserveBootLogs.forEach((entry) => {
+              sim.logLines.push({ ...entry, color: '#5ce8ff' });
+            });
+          }
           pushLog(pickNextAegisLine(), '#4dff5e', 'AEGIS');
         }
         if (!opts.silent && newMode !== 'ANOMALY' && newMode !== 'MATRIX_RAIN') playBlipTone(620, 0.05, 0.03);
@@ -4122,8 +4126,9 @@
         if (sim.mode === 'INITIAL_BOOT' && sim.bootState && now - sim.bootState.startedAt >= sim.bootState.durationMs) {
           if (!sim.bootState.completedAt) sim.bootState.completedAt = now;
           if (now - sim.bootState.completedAt >= (sim.bootState.holdAfterMs || 5000)) {
+            const preservedBootLogs = sim.logLines.filter((l) => l && l.tag === 'BOOT');
             sim.bootState = null;
-            setMode('AEGIS_84', { silent: true });
+            setMode('AEGIS_84', { silent: true, preserveBootLogs: preservedBootLogs });
             return;
           }
         }
