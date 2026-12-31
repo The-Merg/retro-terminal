@@ -604,7 +604,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.128';
+      const APP_VERSION = 'v1.129';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const C64_GAME_DURATION_MS = 15000;
@@ -3544,12 +3544,42 @@
         return Math.max(0, Math.min(1, (now - sim.bootState.startedAt) / dur));
       }
 
+      function cleanupModeState(prevMode, nextMode) {
+        if (prevMode === 'C64_BASIC' && nextMode !== 'C64_BASIC') {
+          stopC64Video();
+          c64Ctx.clearRect(0, 0, 1920, 1080);
+        }
+        if ((prevMode === 'AIRSPACE_RADAR' || prevMode === 'SUB_SONAR') && nextMode !== prevMode) {
+          sim.radarPaintedIcaos.clear();
+          if (Array.isArray(sim.liveFlights)) {
+            sim.liveFlights.forEach((f) => {
+              if (!f) return;
+              f.trail = [];
+              f.lastSweepHitAt = 0;
+              delete f._lastSonarPulseLogAt;
+            });
+          }
+        }
+        sim.typingState = null;
+        sim.c64State = null;
+        sim.anomalyEvent = null;
+        sim.matrixRain = null;
+        sim.amberRain = null;
+        sim.coldBootQueue = null;
+        sim.activeStory = null;
+        renderCrtScreen._wrappedCache = null;
+        renderCrtScreen._wrappedKey = '';
+        renderCrtScreen._wxWrappedCache = null;
+        renderCrtScreen._wxWrappedKey = '';
+      }
+
       function setMode(newMode, opts = {}) {
+        const prevMode = sim.mode;
+        cleanupModeState(prevMode, newMode);
         if (newMode !== 'C64_BASIC') stopC64Video();
         const wasOff = sim.powerOff;
         sim.mode = newMode;
         sim.modeStartedAt = performance.now();
-        sim.typingState = null; sim.c64State = null; sim.anomalyEvent = null; sim.matrixRain = null; sim.amberRain = null; sim.coldBootQueue = null;
         sim.wxWrapLogged = false; sim.wxWrapLine = '';
         sim.brownoutActive = false; sim.drainProgress = 0; sim.collapsePhase = 'NONE'; sim.scrollOffsetPx = 0;
         sim.ledStates.INTRUSION = false; sim.ledStates.BUFFER = false;
