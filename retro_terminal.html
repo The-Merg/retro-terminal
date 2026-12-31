@@ -604,7 +604,7 @@
     (function () {
       'use strict';
 
-      const APP_VERSION = 'v1.129';
+      const APP_VERSION = 'v1.130';
       const TERMINAL_STORAGE_KEY = 'retro_terminal';
       const OPENSKY_CFG_KEY = 'retro_terminal_opensky_cfg_v1';
       const C64_GAME_DURATION_MS = 15000;
@@ -619,19 +619,19 @@
 
       const COLLAPSE_VARIANTS = {
         RAZOR_PINCH: {
-          durations: { horiz: 1450, dotShrink: 1200, dotBlip: 1350 },
+          durations: { horiz: 1088, dotShrink: 900, dotBlip: 1013 },
           flareSpikes: 0.18,
           haloRing: 0.15,
           echoPulse: false
         },
         CROSS_FLARE: {
-          durations: { horiz: 1150, dotShrink: 1550, dotBlip: 1450 },
+          durations: { horiz: 863, dotShrink: 1163, dotBlip: 1088 },
           flareSpikes: 1.0,
           haloRing: 1.0,
           echoPulse: false
         },
         DUAL_STAGE_ECHO: {
-          durations: { horiz: 1350, dotShrink: 1300, dotBlip: 1850 },
+          durations: { horiz: 1013, dotShrink: 975, dotBlip: 1388 },
           flareSpikes: 0.55,
           haloRing: 0.65,
           echoPulse: true
@@ -1462,7 +1462,7 @@
         drainProgress: 0,
         collapsePhase: 'NONE',
         collapseTimer: 0,
-        collapseDurations: { horiz: 1450, dotShrink: 1200, dotBlip: 1350 },
+        collapseDurations: { horiz: 1088, dotShrink: 900, dotBlip: 1013 },
         coldBootQueue: null,
         bootState: null,
         powerOnAnim: { active: false, start: 0, duration: 1050, variant: 'CENTER_DOT_SNAP' },
